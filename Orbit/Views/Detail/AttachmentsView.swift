@@ -18,9 +18,8 @@ struct AttachmentsView: View {
     @State private var showFilePicker  = false
     @State private var preview: Attachment? = nil
 
-    /// One-off from the design spec, not in the Nocturne token set: the
-    /// attachment row border (`#232532`).
-    private let rowBorder = Color(hex: "#232532")
+    /// Attachment row border (computed so it follows the theme).
+    private var rowBorder: Color { Nocturne.attachmentBorder }
 
     var attachments: [Attachment] {
         (issue.attachments ?? []).sorted { $0.createdAt < $1.createdAt }

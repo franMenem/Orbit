@@ -5,6 +5,11 @@ import SwiftUI
 // Source: design_handoff_orbit_redesign/Theme.swift (redesign bundle).
 // Rule: no loose hex values in views. Everything comes from here.
 //
+// Colors are theme-aware: each token reads the active `Palette` from
+// `ThemeStore` (see Palette.swift). Because ThemeStore is @Observable, any view
+// body that reads a token re-renders when the theme changes. Typography and
+// radii are theme-independent.
+//
 // Integration note: the IssueStatus and IssuePriority colors/glyphs and the
 // FadingRule / PriorityBars components live in DesignTokens.swift and
 // NocturneComponents.swift respectively (to avoid duplicating declarations
@@ -15,57 +20,86 @@ import SwiftUI
 
 enum Nocturne {
 
+    private static var p: Palette { ThemeStore.shared.palette }
+
     // MARK: Grounds & surfaces
 
-    static let bg          = Color(hex: "#161826")  // content column
-    static let bgDeep      = Color(hex: "#12131F")  // sidebar, detail panel
-    static let bgBar       = Color(hex: "#141623")  // filter bar
-    static let surface     = Color(hex: "#1B1D2B")  // cards, sheets, row hover
-    static let surfaceHi   = Color(hex: "#20222F")  // card hover
-    static let titlebar    = Color(hex: "#1B1D2B")
+    static var bg: Color          { p.bg }         // content column
+    static var bgDeep: Color      { p.bgDeep }     // sidebar, detail panel
+    static var bgBar: Color       { p.bgBar }      // filter bar
+    static var surface: Color     { p.surface }    // cards, sheets, row hover
+    static var surfaceHi: Color   { p.surfaceHi }  // card hover
+    static var titlebar: Color    { p.titlebar }
 
     // MARK: Text
 
-    static let text        = Color(hex: "#E9E9ED")
-    static let textMuted   = Color(hex: "#B2B6CA")
-    static let textDim     = Color(hex: "#75798C")
-    static let textFaint   = Color(hex: "#4D5060")
+    static var text: Color        { p.text }
+    static var textMuted: Color   { p.textMuted }
+    static var textDim: Color     { p.textDim }
+    static var textFaint: Color   { p.textFaint }
 
     // MARK: Lines
 
-    static let divider     = Color(hex: "#212433")  // between columns
-    static let border      = Color(hex: "#262939")  // control border
-    static let borderHover = Color(hex: "#3F424D")
-    static let rowLine     = Color(hex: "#1A1C29")  // between table rows
-    static let dashed      = Color(hex: "#2B2E3D")  // empty states
+    static var divider: Color     { p.divider }      // between columns
+    static var border: Color      { p.border }       // control border
+    static var borderHover: Color { p.borderHover }
+    static var rowLine: Color     { p.rowLine }      // between table rows
+    static var dashed: Color      { p.dashed }       // empty states
 
     // MARK: Accent
 
-    static let accent      = Color(hex: "#9184D9")
-    static let accentText  = Color(hex: "#B5ABFC")  // text on a dark background
-    static let accentDeep  = Color(hex: "#5D5294")  // bullets, small marks
-    static let accentTint  = Color(hex: "#9184D9").opacity(0.14)  // hover outline
-    static let accentSel   = Color(hex: "#9184D9").opacity(0.13)  // selected row
+    static var accent: Color      { p.accent }
+    static var accentText: Color  { p.accentText }   // text on the ground color
+    static var accentDeep: Color  { p.accentDeep }   // bullets, small marks
+    static var accentTint: Color  { p.accentTint }   // hover outline
+    static var accentSel: Color   { p.accentSel }    // selected row
 
     /// The only saturated color outside the accent — reserved for Urgent priority.
-    static let urgent      = Color(hex: "#E8415B")
+    static var urgent: Color      { p.urgent }
 
-    // MARK: Ramps (Nocturne, OKLCH on a single luminosity scale)
+    // MARK: Semantic extras
+
+    static var fieldBg: Color          { p.fieldBg }           // search / input field fill
+    static var scrim: Color            { p.scrim }             // modal scrim (alpha included)
+    static var strongBorder: Color     { p.strongBorder }      // key-cap / bar outlines
+    static var cardBorder: Color       { p.cardBorder }        // card, column, header hairlines
+    static var cardBorderHi: Color     { p.cardBorderHi }      // issue-card outline
+    static var sidebarRule: Color      { p.sidebarRule }       // sidebar footer top rule
+    static var attachmentBorder: Color { p.attachmentBorder }  // attachment row outline
+    static var onAccent: Color         { p.onAccent }          // foreground on an accent fill
+    static var pressed: Color          { p.pressed }           // pressed-button fill
+
+    /// Shadow color for a nominal (dark-theme) `opacity`; light themes scale it down.
+    static func shadow(_ opacity: Double) -> Color {
+        p.shadow.opacity(opacity * p.shadowScale)
+    }
+
+    // MARK: Ramps (Nocturne, OKLCH on a single luminosity scale; inverted in light themes)
 
     enum Neutral {
-        static let n100 = Color(hex: "#F3F5FE"), n200 = Color(hex: "#E4E7F5")
-        static let n300 = Color(hex: "#CFD3E5"), n400 = Color(hex: "#B2B6CA")
-        static let n500 = Color(hex: "#9397AB"), n600 = Color(hex: "#75798C")
-        static let n700 = Color(hex: "#595D6C"), n800 = Color(hex: "#3F424D")
-        static let n900 = Color(hex: "#292B31")
+        private static var p: Palette { ThemeStore.shared.palette }
+        static var n100: Color { p.n100 }
+        static var n200: Color { p.n200 }
+        static var n300: Color { p.n300 }
+        static var n400: Color { p.n400 }
+        static var n500: Color { p.n500 }
+        static var n600: Color { p.n600 }
+        static var n700: Color { p.n700 }
+        static var n800: Color { p.n800 }
+        static var n900: Color { p.n900 }
     }
 
     enum Accent {
-        static let a100 = Color(hex: "#F5F4FF"), a200 = Color(hex: "#E7E5FE")
-        static let a300 = Color(hex: "#D2CEFD"), a400 = Color(hex: "#B5ABFC")
-        static let a500 = Color(hex: "#968AE0"), a600 = Color(hex: "#796CBF")
-        static let a700 = Color(hex: "#5D5294"), a800 = Color(hex: "#423A6A")
-        static let a900 = Color(hex: "#2B2741")
+        private static var p: Palette { ThemeStore.shared.palette }
+        static var a100: Color { p.a100 }
+        static var a200: Color { p.a200 }
+        static var a300: Color { p.a300 }
+        static var a400: Color { p.a400 }
+        static var a500: Color { p.a500 }
+        static var a600: Color { p.a600 }
+        static var a700: Color { p.a700 }
+        static var a800: Color { p.a800 }
+        static var a900: Color { p.a900 }
     }
 
     // MARK: Type
@@ -120,17 +154,17 @@ enum Nocturne {
             switch level {
             case .card:
                 content.overlay(RoundedRectangle(cornerRadius: Radius.column)
-                    .stroke(Color(hex: "#1E2130"), lineWidth: 1))
+                    .stroke(Nocturne.cardBorder, lineWidth: 1))
             case .sheet:
                 content
                     .overlay(RoundedRectangle(cornerRadius: Radius.sheet)
                         .stroke(Neutral.n800, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.55), radius: 25, y: 20)
+                    .shadow(color: Nocturne.shadow(0.55), radius: 25, y: 20)
             case .window:
                 content
                     .overlay(RoundedRectangle(cornerRadius: Radius.window)
-                        .stroke(Color(hex: "#2F3240"), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.6), radius: 35, y: 30)
+                        .stroke(Nocturne.strongBorder, lineWidth: 1))
+                    .shadow(color: Nocturne.shadow(0.6), radius: 35, y: 30)
             }
         }
     }

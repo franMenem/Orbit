@@ -161,9 +161,9 @@ private struct SidebarSearchButton: View {
     let action: () -> Void
     @State private var isHovered = false
 
-    /// One-off from the spec, not a named Theme.swift token.
-    private static let fieldBackground = Color(hex: "#191B28")
-    private static let shortcutColor = Color(hex: "#595D6C")
+    // Computed (not stored) so they re-evaluate when the theme changes.
+    private static var fieldBackground: Color { Nocturne.fieldBg }
+    private static var shortcutColor: Color { Nocturne.Neutral.n700 }
 
     var body: some View {
         Button(action: action) {
@@ -441,17 +441,17 @@ private struct ProjectEditSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.lg) {
-            Text("Edit Project").font(.headline)
+            Text("Edit Project").font(.headline).foregroundStyle(Nocturne.text)
 
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text("Name").font(.caption).foregroundStyle(.secondary)
+                Text("Name").font(.caption).foregroundStyle(Nocturne.textDim)
                 TextField("Project name", text: $name)
                     .textFieldStyle(.roundedBorder)
                     .focused($nameFocused)
             }
 
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text("Description").font(.caption).foregroundStyle(.secondary)
+                Text("Description").font(.caption).foregroundStyle(Nocturne.textDim)
                 TextField("Optional", text: $details, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(2...4)
@@ -473,6 +473,7 @@ private struct ProjectEditSheet: View {
         }
         .padding(DS.Space.xl)
         .frame(width: 360)
+        .background(Nocturne.surface)
         .onAppear { nameFocused = true }
     }
 }
@@ -544,8 +545,8 @@ private struct WorkspaceColorSwatch: View {
 
     /// "Check tint" from the spec — dark ink so it reads over both the
     /// vivid palette fills and the mostly-transparent Default swatch.
-    private static let checkTint = Color(hex: "#161826")
-    private static let defaultBorder = Color(hex: "#595D6C")
+    private static var checkTint: Color { Nocturne.onAccent }
+    private static var defaultBorder: Color { Nocturne.Neutral.n700 }
 
     var body: some View {
         Button(action: action) {
@@ -583,8 +584,7 @@ private struct WorkspaceColorSwatch: View {
 private struct SidebarFooter: View {
     let status: iCloudStatus.Status
 
-    /// One-off from the spec, not a named Theme.swift token.
-    private static let topBorder = Color(hex: "#1C1E2B")
+    private static var topBorder: Color { Nocturne.sidebarRule }
 
     private var icon: String {
         switch status {

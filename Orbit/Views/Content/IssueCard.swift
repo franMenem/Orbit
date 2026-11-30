@@ -54,7 +54,7 @@ struct IssueCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: Nocturne.Radius.row)
-                .stroke(isSelected ? Nocturne.accent : Color(hex: "#252838"), lineWidth: 1)
+                .stroke(isSelected ? Nocturne.accent : Nocturne.cardBorderHi, lineWidth: 1)
         )
         .onHover { isHovering = $0 }
     }

@@ -201,10 +201,8 @@ private struct TimelineHeader: View {
     let titleColumnWidth: CGFloat
     let colWidth: CGFloat
 
-    /// Column left-border hex from the mock (`#1E2130`) — the same value
-    /// Theme.swift's card elevation border uses inline, but there's no shared
-    /// token for "week-column divider" specifically, so it's a local literal.
-    private let columnBorder = Color(hex: "#1E2130")
+    /// Week-column divider: the card hairline token.
+    private var columnBorder: Color { Nocturne.cardBorder }
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
@@ -362,7 +360,7 @@ private struct TimelineRow: View {
     private var barBorder: Color {
         switch issue.status {
         case .inProgress: Nocturne.accent
-        default:          Color(hex: "#2F3240")
+        default:          Nocturne.strongBorder
         }
     }
 

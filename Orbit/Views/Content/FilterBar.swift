@@ -157,12 +157,8 @@ struct FilterBar: View {
         .fixedSize()
     }
 
-    /// `#191B28` is not one of the surface tokens in Theme.swift (it isn't
-    /// `bg`/`bgDeep`/`bgBar`/`surface`); it is the literal hex that README §4 asks for
-    /// specifically for the search field background (same value used by
-    /// the sidebar search in §2). Local and annotated, per the shared
-    /// context rule.
-    private var searchFieldBackground: Color { Color(hex: "#191B28") }
+    /// Search field background (same token as the sidebar search).
+    private var searchFieldBackground: Color { Nocturne.fieldBg }
 
     private var searchField: some View {
         @Bindable var fs = filterState
@@ -251,7 +247,7 @@ private struct FilterPill: View {
             if count > 0 {
                 Text("\(count)")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color(hex: "#161826"))
+                    .foregroundStyle(Nocturne.onAccent)
                     .frame(minWidth: 15, minHeight: 15)
                     .background(Nocturne.accent, in: Circle())
             }

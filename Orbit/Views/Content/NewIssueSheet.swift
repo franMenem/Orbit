@@ -236,7 +236,7 @@ struct NewIssueSheet: View {
 // same module, no import needed.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Secondary sheet action: outline neutral `#2F3240`, never filled.
+/// Secondary sheet action: neutral outline (`strongBorder`), never filled.
 struct OutlineNeutralButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -245,11 +245,11 @@ struct OutlineNeutralButtonStyle: ButtonStyle {
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: Nocturne.Radius.row)
-                    .fill(configuration.isPressed ? Color.white.opacity(0.04) : .clear)
+                    .fill(configuration.isPressed ? Nocturne.pressed : .clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Nocturne.Radius.row)
-                    .stroke(Color(hex: "#2F3240"), lineWidth: 1)
+                    .stroke(Nocturne.strongBorder, lineWidth: 1)
             )
     }
 }

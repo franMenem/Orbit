@@ -214,7 +214,7 @@ private struct IssueDetailToolbar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(hex: "#1E2130")).frame(height: 1)
+            Rectangle().fill(Nocturne.cardBorder).frame(height: 1)
         }
     }
 
@@ -864,7 +864,7 @@ private struct IssueMetadataFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Rectangle().fill(Color(hex: "#1E2130")).frame(height: 1)
+            Rectangle().fill(Nocturne.cardBorder).frame(height: 1)
                 .padding(.bottom, 10)
             Text("Created \(issue.createdAt.formatted(date: .abbreviated, time: .shortened))")
             Text("Updated \(issue.updatedAt.formatted(date: .abbreviated, time: .shortened))")
@@ -894,7 +894,7 @@ private struct CopyConfirmationPill: View {
             .padding(.vertical, 7)
             .background(Nocturne.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(Nocturne.borderHover, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.35), radius: 6, y: 2)
+            .shadow(color: Nocturne.shadow(0.35), radius: 6, y: 2)
             .padding(.top, 12)
             .transition(.move(edge: .top).combined(with: .opacity))
         }

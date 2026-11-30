@@ -106,7 +106,7 @@ private struct BoardColumn: View {
         .background(Nocturne.bgDeep, in: RoundedRectangle(cornerRadius: Nocturne.Radius.column))
         .overlay(
             RoundedRectangle(cornerRadius: Nocturne.Radius.column)
-                .stroke(isTargeted ? Nocturne.accent : Color(hex: "#1E2130"), lineWidth: isTargeted ? 1.5 : 1)
+                .stroke(isTargeted ? Nocturne.accent : Nocturne.cardBorder, lineWidth: isTargeted ? 1.5 : 1)
         )
         .dropDestination(for: String.self) { items, _ in
             guard let first = items.first else { return false }

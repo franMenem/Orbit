@@ -60,7 +60,7 @@ struct RootSplitView: View {
             }
         }
         #if os(macOS)
-        .background(WindowConfigurator())
+        .background(WindowConfigurator(background: Nocturne.bg))
         #endif
         .environment(selection)
         .environment(filterState)
@@ -114,8 +114,7 @@ private struct DetailPanelOverlay: View {
         // `withAnimation` (List, NewIssueSheet, etc. don't).
         ZStack(alignment: .trailing) {
             if selection.selectedIssue != nil {
-                Color(hex: "#08090F")
-                    .opacity(0.45)
+                Nocturne.scrim
                     .ignoresSafeArea()
                     .onTapGesture { close() }
                     .transition(.opacity)
@@ -123,7 +122,7 @@ private struct DetailPanelOverlay: View {
                 IssueDetailView()
                     .frame(width: 540)
                     .frame(maxHeight: .infinity)
-                    .shadow(color: .black.opacity(0.55), radius: 30, x: -12, y: 0)
+                    .shadow(color: Nocturne.shadow(0.55), radius: 30, x: -12, y: 0)
                     .transition(.move(edge: .trailing))
             }
         }
@@ -171,7 +170,7 @@ private struct TitleBar: View {
                         .padding(.vertical, 2)
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color(hex: "#2F3240"), lineWidth: 1)
+                                .stroke(Nocturne.strongBorder, lineWidth: 1)
                         )
                 }
                 .buttonStyle(.plain)
@@ -224,6 +223,10 @@ private struct OfflineBanner: View {
 // how the toolbar/style-mask combo above resolves).
 #if os(macOS)
 private struct WindowConfigurator: NSViewRepresentable {
+    /// Palette ground color; passed in (rather than read inside) so a theme
+    /// change re-runs `updateNSView` and repaints the window background.
+    let background: Color
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
@@ -240,6 +243,8 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     private func configure(_ window: NSWindow?) {
         guard let window else { return }
+
+        window.backgroundColor = NSColor(background)
 
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true

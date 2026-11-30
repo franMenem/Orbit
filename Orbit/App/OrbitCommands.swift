@@ -3,6 +3,7 @@ import SwiftUI
 
 struct OrbitCommands: Commands {
     let actions: AppActions
+    @AppStorage("theme") private var themeRaw = ThemeKind.system.rawValue
 
     var body: some Commands {
         // File menu — replaces default "New" group
@@ -50,6 +51,14 @@ struct OrbitCommands: Commands {
                 actions.showCommandPalette = true
             }
             .keyboardShortcut("k", modifiers: .command)
+
+            Divider()
+
+            Picker("Theme", selection: $themeRaw) {
+                ForEach(ThemeKind.allCases) { kind in
+                    Text(kind.displayName).tag(kind.rawValue)
+                }
+            }
         }
     }
 }

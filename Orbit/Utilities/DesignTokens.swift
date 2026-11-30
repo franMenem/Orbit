@@ -27,11 +27,11 @@ extension IssueStatus {
     /// Nocturne ramp — intensity, not hue, communicates progress.
     var color: Color {
         switch self {
-        case .backlog:    Color(hex: "#75798C")
-        case .todo:       Color(hex: "#CFD3E5")
-        case .inProgress: Color(hex: "#9184D9")
-        case .done:       Color(hex: "#B5ABFC")
-        case .cancelled:  Color(hex: "#595D6C")
+        case .backlog:    ThemeStore.shared.palette.statusBacklog
+        case .todo:       ThemeStore.shared.palette.statusTodo
+        case .inProgress: ThemeStore.shared.palette.statusInProgress
+        case .done:       ThemeStore.shared.palette.statusDone
+        case .cancelled:  ThemeStore.shared.palette.statusCancelled
         }
     }
 
@@ -65,11 +65,11 @@ extension IssuePriority {
     /// Nocturne signal-bars color — replaces the old colored arrows.
     var color: Color {
         switch self {
-        case .none:   Color(hex: "#4D5060")
-        case .low:    Color(hex: "#75798C")
-        case .medium: Color(hex: "#B2B6CA")
-        case .high:   Color(hex: "#9184D9")
-        case .urgent: Color(hex: "#E8415B")
+        case .none:   ThemeStore.shared.palette.prioNone
+        case .low:    ThemeStore.shared.palette.prioLow
+        case .medium: ThemeStore.shared.palette.prioMedium
+        case .high:   ThemeStore.shared.palette.prioHigh
+        case .urgent: ThemeStore.shared.palette.prioUrgent
         }
     }
 
