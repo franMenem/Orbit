@@ -11,7 +11,7 @@ struct IssueDetailView: View {
     @Environment(Selection.self) private var selection
 
     var body: some View {
-        if let issue = selection.selectedIssue {
+        if let issue = selection.selectedIssue, issue.isLive {
             IssueEditorView(issue: issue)
                 .id(issue.persistentModelID)
         } else {

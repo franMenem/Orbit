@@ -4,7 +4,12 @@ import SwiftData
 /// Kanban board. Receives a pre-filtered [Issue] from ContentPaneView; groups by status in Swift.
 /// DnD: payload = issue.id.uuidString; drop handler looks up via context.fetch (scalar predicate only).
 struct IssueBoardView: View {
-    let issues: [Issue]
+    // May be stale after an importer delete: always read through `issues` (live only).
+    private let rawIssues: [Issue]
+    private var issues: [Issue] { rawIssues.live }
+
+    init(issues: [Issue]) { self.rawIssues = issues }
+
     @Environment(Selection.self) private var selection
     @Environment(\.modelContext) private var context
 

@@ -21,7 +21,12 @@ import SwiftData
 ///   fits the pane) the header simply sits above the vertical ScrollView, so
 ///   it reads as sticky without any pinning machinery.
 struct TimelineView: View {
-    let issues: [Issue]
+    // May be stale after an importer delete: always read through `issues` (live only).
+    private let rawIssues: [Issue]
+    private var issues: [Issue] { rawIssues.live }
+
+    init(issues: [Issue]) { self.rawIssues = issues }
+
     @Environment(Selection.self) private var selection
 
     private let titleColumnWidth: CGFloat = 300

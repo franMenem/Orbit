@@ -62,3 +62,18 @@ extension Issue {
         return "\(prefix)-\(maxN + 1)"
     }
 }
+
+// MARK: - Live-model guard
+
+extension Issue {
+    /// False once the issue was deleted (pending or saved) or detached from its
+    /// context. Reading any stored property of a non-live model traps inside
+    /// SwiftData, so views that hold an `[Issue]` / `Issue?` across a delete done
+    /// outside the view update cycle (e.g. the inbox importer) must check this first.
+    var isLive: Bool { !isDeleted && modelContext != nil }
+}
+
+extension Sequence where Element == Issue {
+    /// Drops deleted/detached issues. Cheap; safe to call in a view body.
+    var live: [Issue] { filter(\.isLive) }
+}

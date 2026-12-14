@@ -6,7 +6,13 @@ import SwiftData
 /// `sortOrder`), with a sticky, collapsible header per group.
 /// Arrow-key navigation via List(selection:); ⌫/Delete with confirmationDialog.
 struct IssueListView: View {
-    let issues: [Issue]
+    /// Pre-filtered issues from the parent. May be stale (an importer delete can
+    /// land between parent and child renders), so everything below reads `issues`,
+    /// which drops deleted/detached models before any property is touched.
+    private let rawIssues: [Issue]
+    private var issues: [Issue] { rawIssues.live }
+
+    init(issues: [Issue]) { self.rawIssues = issues }
     @Environment(Selection.self) private var selection
     @Environment(\.modelContext) private var context
     @State private var showDeleteConfirm = false

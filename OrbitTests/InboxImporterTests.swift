@@ -418,6 +418,23 @@ struct InboxImporterTests {
         #expect(project.unwrappedIssues.isEmpty)
     }
 
+    /// Regression: a view holding a plain [Issue] must not touch a deleted model.
+    @Test func issueHeldByAViewIsFilteredOutAfterImporterDelete() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let project = try seedProject(env)
+        let i = try addIssue(env, project)
+        let held: [Orbit.Issue] = [i]            // what IssueListView keeps as `issues`
+        #expect(held.live.count == 1)
+
+        try write(#"{"action": "delete", "id": "\#(UUID().uuidString)", "code": "ORB-1"}"#, in: env.inbox)
+        #expect(env.importer.importPending(into: env.context).deleted == 1)
+
+        #expect(!i.isLive)
+        #expect(held.live.isEmpty)                // stale array renders as empty, no crash
+        #expect(project.unwrappedIssues.isEmpty)
+    }
+
     @Test func createThenUpdateThenDeleteApplyInOrder() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }

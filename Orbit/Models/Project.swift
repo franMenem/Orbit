@@ -14,7 +14,7 @@ final class Project {
     var issues: [Issue]? = []
 
     var unwrappedIssues: [Issue] {
-        issues ?? []
+        (issues ?? []).live
     }
 
     init(name: String = "New Project") {
