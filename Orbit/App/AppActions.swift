@@ -22,6 +22,8 @@ final class AppActions {
     var showCommandPalette = false
     /// ⌘1/⌘2 — switch content view mode. Consumed+cleared by ContentPaneView.
     var pendingMode: ContentViewMode? = nil
+    /// ⌃⌘S — show/hide the sidebar. Consumed+cleared by RootSplitView.
+    var toggleSidebarSignal = false
     /// Set by ContentPaneView after creating an issue so IssueDetailView auto-focuses the title.
     var focusNewIssueTitle = false
 }

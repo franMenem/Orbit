@@ -18,11 +18,8 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                BrandHeader()
-                SidebarSearchButton(action: { appActions.showCommandPalette = true })
-            }
-            .padding(.top, 14)
+            SidebarSearchButton(action: { appActions.showCommandPalette = true })
+            .padding(.top, 10)
             .padding(.horizontal, 10)
             .padding(.bottom, 14)
 
@@ -143,15 +140,23 @@ struct SidebarView: View {
 
 // MARK: - Brand header
 
-private struct BrandHeader: View {
+/// Sidebar show/hide button. Lives in the window TitleBar, always in the same spot.
+struct SidebarToggleButton: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
     var body: some View {
-        HStack(spacing: 8) {
-            OrbitLogo(size: 24)
-            Text("Orbit")
-                .font(Nocturne.Font_.inter(15, .semibold))
-                .foregroundStyle(Nocturne.text)
-            Spacer(minLength: 0)
+        Button(action: action) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14))
+                .foregroundStyle(isHovered ? Nocturne.text : Nocturne.textDim)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("Toggle Sidebar")
+        .accessibilityLabel("Toggle Sidebar")
     }
 }
 

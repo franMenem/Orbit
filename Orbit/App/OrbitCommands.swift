@@ -23,8 +23,16 @@ struct OrbitCommands: Commands {
             }
         }
 
-        // View menu
-        CommandMenu("View") {
+        // Replaces the system "Toggle Sidebar" item (no NavigationSplitView any more).
+        CommandGroup(replacing: .sidebar) {
+            Button("Toggle Sidebar") {
+                actions.toggleSidebarSignal = true
+            }
+            .keyboardShortcut("s", modifiers: [.command, .control])
+        }
+
+        // View menu — inserted into the system View menu (a CommandMenu("View") would create a duplicate)
+        CommandGroup(before: .toolbar) {
             Button("List") {
                 actions.pendingMode = .list
             }

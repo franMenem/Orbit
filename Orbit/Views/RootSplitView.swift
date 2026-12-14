@@ -15,6 +15,20 @@ struct RootSplitView: View {
     @Environment(AppActions.self) private var appActions  // owned by OrbitApp
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("theme") private var themeRaw = ThemeKind.system.rawValue
+    /// Sidebar visibility, owned here so the TitleBar toggle drives it (the
+    /// "Toggle Sidebar" menu command, ⌃⌘S, signals through AppActions).
+    @State private var sidebarVisible = true
+    /// Hover-revealed traffic lights: shared by the TitleBar (logo slide) and WindowConfigurator.
+    @State private var chrome = TitleBarChrome()
+    /// User-resizable sidebar width, persisted.
+    @AppStorage("sidebarWidth") private var sidebarWidth: Double = SidebarMetrics.defaultWidth
+
+    private func toggleSidebar() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            sidebarVisible.toggle()
+        }
+    }
 
     /// Workspace that owns the current selection — drives the centered
     /// titlebar label. Falls back across project/saved-view selection since
@@ -24,47 +38,65 @@ struct RootSplitView: View {
             ?? selection.selectedSavedView?.workspace?.name
     }
 
+    #if os(macOS)
+    /// Native appearance of the window chrome. nil = follow the system.
+    private var forcedAppearance: NSAppearance? {
+        switch ThemeKind(rawValue: themeRaw) ?? .system {
+        case .system: nil
+        default: NSAppearance(named: ThemeStore.shared.palette.colorScheme == .dark ? .darkAqua : .aqua)
+        }
+    }
+    #endif
+
     var body: some View {
         @Bindable var actions = appActions
         VStack(spacing: 0) {
             TitleBar(
                 workspaceName: selectedWorkspaceName,
+                chrome: chrome,
+                onToggleSidebar: toggleSidebar,
                 onCommandPalette: { appActions.showCommandPalette = true }
             )
             if cloudStatus.showOfflineBanner, case let .unavailable(reason) = cloudStatus.status {
                 OfflineBanner(reason: reason)
             }
             ZStack(alignment: .trailing) {
-                NavigationSplitView {
-                    SidebarView()
-                    #if os(macOS)
-                        .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 300)
-                    #endif
-                } detail: {
+                // Custom two-column layout instead of NavigationSplitView: on
+                // macOS 26 the system sidebar is a floating, inset, rounded glass
+                // panel that cannot be turned into a flat column.
+                HStack(spacing: 0) {
+                    if sidebarVisible {
+                        SidebarView()
+                            .frame(width: sidebarWidth)
+                            .overlay(alignment: .trailing) {
+                                SidebarResizeHandle(width: $sidebarWidth)
+                            }
+                            .transition(.move(edge: .leading))
+                            .zIndex(1)
+                    }
                     ContentPaneView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                #if os(macOS)
-                // Suppresses the native sidebar-toggle button that
-                // NavigationSplitView otherwise injects into the window's
-                // toolbar. Using `.toolbar(removing: .sidebarToggle)` here
-                // (rather than `.toolbar(.hidden, for: .windowToolbar)`)
-                // leaves the window's native toolbar/titlebar chrome intact
-                // — including the traffic-light buttons — instead of
-                // collapsing it, which previously nuked the close/
-                // miniaturize/zoom buttons entirely and still left a blank
-                // reserved strip above our custom TitleBar.
-                .toolbar(removing: .sidebarToggle)
-                #endif
+                .clipped()
 
                 DetailPanelOverlay()
             }
         }
         #if os(macOS)
-        .background(WindowConfigurator(background: Nocturne.bg))
+        // Let our TitleBar occupy the top of the window (under the traffic
+        // lights) instead of sitting below the window's titlebar safe-area
+        // inset, which left a second empty bar above it.
+        .ignoresSafeArea(.container, edges: .top)
+        .background(WindowConfigurator(background: Nocturne.bg, appearance: forcedAppearance, chrome: chrome))
         #endif
         .environment(selection)
         .environment(filterState)
         .environment(cloudStatus)
+        .onChange(of: appActions.toggleSidebarSignal) { _, fired in
+            guard fired else { return }
+            appActions.toggleSidebarSignal = false
+            toggleSidebar()
+        }
         // Inbox: imports the issues left by orbit_api, on launch
         // and every time the app becomes active again.
         // Also: live Inbox watcher and Export/issues.json snapshot.
@@ -137,14 +169,16 @@ private struct DetailPanelOverlay: View {
 
 // MARK: - Title Bar
 //
-// Own 40px titlebar over the NavigationSplitView (paired with
-// .windowStyle(.hiddenTitleBar) in OrbitApp). We do NOT draw a custom traffic
-// light mock — the native traffic lights still render over the hidden title
-// bar area, so this bar reserves ~70px on the leading edge to avoid
-// overlapping them and leaves the system chrome untouched.
+// Own 40px titlebar above the sidebar/content columns (paired with
+// .windowStyle(.hiddenTitleBar) in OrbitApp). The native traffic lights are
+// hidden by WindowConfigurator, so the bar starts flush at the leading edge.
+// Close/minimize/zoom are revealed on hover of the leading corner (see
+// WindowChromeController) and also stay available via ⌘W, ⌘M, ⌃⌘F and the Window menu.
 
 private struct TitleBar: View {
     let workspaceName: String?
+    let chrome: TitleBarChrome
+    let onToggleSidebar: () -> Void
     let onCommandPalette: () -> Void
 
     var body: some View {
@@ -160,7 +194,15 @@ private struct TitleBar: View {
             }
 
             HStack(spacing: 0) {
-                Color.clear.frame(width: 70) // gutter for native traffic lights
+                // Brand + sidebar toggle: fixed in the bar, whether the sidebar is shown or not.
+                HStack(spacing: 8) {
+                    OrbitLogo(size: 20)
+                    Text("Orbit")
+                        .font(Nocturne.Font_.inter(15, .semibold))
+                        .foregroundStyle(Nocturne.text)
+                }
+                SidebarToggleButton(action: onToggleSidebar)
+                    .padding(.leading, 6)
                 Spacer()
                 Button(action: onCommandPalette) {
                     Text("⌘K")
@@ -175,14 +217,54 @@ private struct TitleBar: View {
                 }
                 .buttonStyle(.plain)
             }
+            // Slides right (in sync with the traffic-light fade) while they are revealed.
+            .padding(.leading, chrome.revealed ? chrome.revealedInset : TitleBarChrome.restingInset)
             .padding(.trailing, 12)
         }
         .frame(height: 40)
         .frame(maxWidth: .infinity)
-        .background(Nocturne.titlebar)
+        // The window has no native title bar (traffic lights hidden), so the bar
+        // itself is the drag handle. Controls above it keep their own clicks.
+        .background(Nocturne.titlebar.gesture(WindowDragGesture()))
         .overlay(alignment: .bottom) {
             Rectangle().fill(Nocturne.border).frame(height: 1)
         }
+    }
+}
+
+// MARK: - Sidebar resize
+
+enum SidebarMetrics {
+    static let minWidth: Double = 200
+    static let maxWidth: Double = 320
+    static let defaultWidth: Double = 232
+}
+
+/// Thin invisible strip over the sidebar's trailing divider; drag to resize.
+private struct SidebarResizeHandle: View {
+    @Binding var width: Double
+    @State private var startWidth: Double?
+
+    var body: some View {
+        Color.clear
+            .frame(width: 6)
+            .contentShape(Rectangle())
+            .offset(x: 3)
+            #if os(macOS)
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            #endif
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let base = startWidth ?? width
+                        startWidth = base
+                        width = min(SidebarMetrics.maxWidth,
+                                    max(SidebarMetrics.minWidth, base + value.translation.width))
+                    }
+                    .onEnded { _ in startWidth = nil }
+            )
     }
 }
 
@@ -218,33 +300,40 @@ private struct OfflineBanner: View {
 // NSWindow once the view lands in the hierarchy and configures it directly:
 // transparent/hidden titlebar, `.fullSizeContentView` so content (our custom
 // TitleBar) extends under the traffic-light area instead of leaving a
-// reserved blank strip, and explicit re-assertion that the close/miniaturize/
-// zoom buttons are present and visible (they can end up hidden depending on
-// how the toolbar/style-mask combo above resolves).
+// reserved blank strip, and explicit hiding of the close/miniaturize/zoom
+// buttons so the result is deterministic.
 #if os(macOS)
 private struct WindowConfigurator: NSViewRepresentable {
     /// Palette ground color; passed in (rather than read inside) so a theme
     /// change re-runs `updateNSView` and repaints the window background.
     let background: Color
+    /// Forced window appearance (nil = follow system), so the native titlebar/
+    /// toolbar chrome matches the theme instead of the system's.
+    let appearance: NSAppearance?
+    let chrome: TitleBarChrome
+
+    final class Coordinator { var controller: WindowChromeController? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
-            configure(view.window)
+            configure(view.window, coordinator: context.coordinator)
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async {
-            configure(nsView.window)
+            configure(nsView.window, coordinator: context.coordinator)
         }
     }
 
-    private func configure(_ window: NSWindow?) {
+    private func configure(_ window: NSWindow?, coordinator: Coordinator) {
         guard let window else { return }
 
         window.backgroundColor = NSColor(background)
+        window.appearance = appearance
 
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -252,9 +341,222 @@ private struct WindowConfigurator: NSViewRepresentable {
         window.styleMask.insert([.closable, .miniaturizable, .resizable])
         window.isMovableByWindowBackground = false
 
-        window.standardWindowButton(.closeButton)?.isHidden = false
-        window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-        window.standardWindowButton(.zoomButton)?.isHidden = false
+        // The real traffic lights stay hidden until the pointer visits the header's leading corner.
+        if coordinator.controller == nil {
+            coordinator.controller = WindowChromeController(chrome: chrome)
+        }
+        coordinator.controller?.attach(to: window)
+    }
+}
+
+// MARK: - Hover-revealed traffic lights
+//
+// Like Xcode 26: the REAL close/minimize/zoom buttons fade in at the header's
+// leading edge when the pointer enters the hot zone, and the logo group slides
+// right to make room.
+//
+// Hover detection: one NSTrackingArea (.activeAlways, explicit rect) on the
+// window's content view covering [window left edge, hotWidth] x [header height].
+// Tracking areas are purely geometric: the AppKit buttons sitting above the
+// SwiftUI content do NOT cause an "exit" (unlike SwiftUI .onHover). The hide is
+// also delayed 0.3s and re-checks the real pointer position against the zone.
+//
+// Positioning: AppKit lays the buttons out near the top of its (28pt) titlebar
+// and relays them out on resize/key/full-screen changes. We (1) enlarge the
+// titlebar container to the header height and (2) set each button's frame so its
+// center sits on the header's center line at a 16pt leading inset (spacing taken
+// from AppKit's own layout). This is re-applied on didResize / live resize /
+// didBecomeKey / didEnter+ExitFullScreen AND on the frame-change notifications of
+// the buttons' superview and the container, so AppKit relayouts get corrected.
+//
+// Full screen: macOS shows its own titlebar reveal there, so we step aside:
+// buttons are restored to AppKit defaults and the hot zone is disabled.
+
+@MainActor
+@Observable
+final class TitleBarChrome {
+    static let restingInset: CGFloat = 16
+    var revealed = false
+    /// Leading padding of the logo group while revealed (buttons' trailing edge + 12).
+    var revealedInset: CGFloat = 16 + 2 * 20 + 14 + 12
+}
+
+@MainActor
+final class WindowChromeController: NSObject {
+    private let chrome: TitleBarChrome
+    private weak var window: NSWindow?
+    private var observers: [NSObjectProtocol] = []
+    private var trackingArea: NSTrackingArea?
+    private var hideWork: DispatchWorkItem?
+    private var spacing: CGFloat?
+    private var isLaying = false
+
+    private let headerHeight: CGFloat = 40
+    private let leadingInset: CGFloat = 16
+    private let hotWidth: CGFloat = 240
+    private let fade: TimeInterval = 0.25
+
+    init(chrome: TitleBarChrome) { self.chrome = chrome }
+
+    private var isFullScreen: Bool { window?.styleMask.contains(.fullScreen) ?? false }
+
+    private var buttons: [NSButton] {
+        guard let w = window else { return [] }
+        return [.closeButton, .miniaturizeButton, .zoomButton].compactMap { w.standardWindowButton($0) }
+    }
+
+    func attach(to window: NSWindow) {
+        guard self.window !== window else { return }
+        self.window = window
+        if spacing == nil, let c = window.standardWindowButton(.closeButton),
+           let m = window.standardWindowButton(.miniaturizeButton), m.frame.minX > c.frame.minX {
+            spacing = m.frame.minX - c.frame.minX
+        }
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
+            NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+            NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
+            NSWindow.didChangeScreenNotification,
+        ]
+        for n in names {
+            observers.append(nc.addObserver(forName: n, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            })
+        }
+        // AppKit relayouts of the titlebar views (frame changes) get corrected too.
+        if let sv = window.standardWindowButton(.closeButton)?.superview {
+            for v in [sv, sv.superview].compactMap({ $0 }) {
+                v.postsFrameChangedNotifications = true
+                observers.append(nc.addObserver(forName: NSView.frameDidChangeNotification, object: v, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.layoutButtons() }
+                })
+            }
+        }
+        // Start hidden (alpha 0 + isHidden so they can't be clicked).
+        for b in buttons { b.alphaValue = 0; b.isHidden = true }
+        refresh()
+    }
+
+    private func refresh() {
+        guard let window else { return }
+        if isFullScreen {
+            // System-owned titlebar reveal: restore defaults, drop our zone.
+            removeTracking()
+            hideWork?.cancel()
+            if chrome.revealed { chrome.revealed = false }
+            for b in buttons { b.isHidden = false; b.alphaValue = 1 }
+            return
+        }
+        installTracking(on: window)
+        layoutButtons()
+        if !chrome.revealed { for b in buttons where b.alphaValue == 0 { b.isHidden = true } }
+    }
+
+    // MARK: Layout
+
+    private func layoutButtons() {
+        guard let window, !isFullScreen, !isLaying,
+              let close = window.standardWindowButton(.closeButton),
+              let sv = close.superview else { return }
+        isLaying = true
+        defer { isLaying = false }
+
+        // Do NOT resize the titlebar container: a taller container paints its own
+        // backdrop (opaque band) over the SwiftUI header. Keep AppKit's geometry,
+        // and defensively neutralise any backdrop views of the titlebar.
+        window.titlebarAppearsTransparent = true
+        if let container = sv.superview, container !== window.contentView {
+            Self.clearBackdrops(in: container, keeping: close)
+        }
+
+        let gap = spacing ?? 20
+        let origin = sv.convert(NSPoint(x: leadingInset, y: window.frame.height - headerHeight / 2), from: nil)
+        for (i, b) in buttons.enumerated() {
+            // Clamp inside the titlebar view so hit-testing keeps working.
+            var y = origin.y - b.frame.height / 2
+            y = min(max(y, sv.bounds.minY), sv.bounds.maxY - b.frame.height)
+            let f = NSRect(x: origin.x + CGFloat(i) * gap, y: y,
+                           width: b.frame.width, height: b.frame.height)
+            if b.frame != f { b.frame = f }
+        }
+        if let zoom = buttons.last {
+            let inset = leadingInset + CGFloat(buttons.count - 1) * gap + zoom.frame.width + 12
+            if chrome.revealedInset != inset { chrome.revealedInset = inset }
+        }
+    }
+
+    /// Hides visual-effect / filled backdrop views in the titlebar hierarchy that
+    /// do not contain the traffic-light buttons.
+    private static func clearBackdrops(in view: NSView, keeping button: NSView) {
+        for sub in view.subviews where !button.isDescendant(of: sub) && sub !== button {
+            if sub is NSVisualEffectView { sub.isHidden = true }
+            sub.layer?.backgroundColor = nil
+            clearBackdrops(in: sub, keeping: button)
+        }
+        view.layer?.backgroundColor = nil
+    }
+
+    // MARK: Hot zone
+
+    private func installTracking(on window: NSWindow) {
+        guard let cv = window.contentView else { return }
+        removeTracking()
+        let y = cv.isFlipped ? 0 : cv.bounds.height - headerHeight
+        let rect = NSRect(x: 0, y: y, width: hotWidth, height: headerHeight)
+        let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
+                                  owner: self, userInfo: nil)
+        cv.addTrackingArea(area)
+        trackingArea = area
+        // Window may open/resize with the pointer already inside the zone.
+        if pointerInZone, !chrome.revealed { setRevealed(true) }
+    }
+
+    private func removeTracking() {
+        if let area = trackingArea { window?.contentView?.removeTrackingArea(area) }
+        trackingArea = nil
+    }
+
+    private var pointerInZone: Bool {
+        guard let w = window else { return false }
+        let p = w.mouseLocationOutsideOfEventStream   // window coords, origin bottom-left
+        return p.x >= 0 && p.x <= hotWidth && p.y >= w.frame.height - headerHeight && p.y <= w.frame.height
+    }
+
+    @objc func mouseEntered(with event: NSEvent) {
+        hideWork?.cancel()
+        setRevealed(true)
+    }
+
+    @objc func mouseExited(with event: NSEvent) {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.pointerInZone else { return }
+            self.setRevealed(false)
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    // MARK: Reveal / hide
+
+    private func setRevealed(_ show: Bool) {
+        guard !isFullScreen, chrome.revealed != show else { return }
+        withAnimation(.easeInOut(duration: fade)) { chrome.revealed = show }
+        if show {
+            layoutButtons()
+            for b in buttons { b.isHidden = false }
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = fade
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            for b in buttons { b.animator().alphaValue = show ? 1 : 0 }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.chrome.revealed else { return }
+                for b in self.buttons { b.isHidden = true }
+            }
+        })
     }
 }
 #endif
