@@ -13,7 +13,9 @@ struct FilterBar: View {
     private let controlHeight: CGFloat = 26
 
     var activeWorkspace: Workspace? {
-        selection.selectedProject?.workspace ?? selection.selectedSavedView?.workspace
+        let project = selection.selectedProject.flatMap { $0.isLive ? $0 : nil }
+        let view = selection.selectedSavedView.flatMap { $0.isLive ? $0 : nil }
+        return project?.workspace ?? view?.workspace
     }
 
     var body: some View {

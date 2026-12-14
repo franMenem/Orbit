@@ -19,15 +19,15 @@ final class Workspace {
     var savedViews: [SavedView]? = []
 
     var unwrappedProjects: [Project] {
-        (projects ?? []).sorted { $0.createdAt < $1.createdAt }
+        (projects ?? []).live.sorted { $0.createdAt < $1.createdAt }
     }
 
     var unwrappedLabels: [Label] {
-        (labels ?? []).sorted { $0.name < $1.name }
+        (labels ?? []).live.sorted { $0.name < $1.name }
     }
 
     var unwrappedSavedViews: [SavedView] {
-        (savedViews ?? []).sorted { $0.createdAt < $1.createdAt }
+        (savedViews ?? []).live.sorted { $0.createdAt < $1.createdAt }
     }
 
     init(name: String = "New Workspace") {

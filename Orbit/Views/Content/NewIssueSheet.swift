@@ -33,6 +33,11 @@ struct NewIssueSheet: View {
     }
 
     var body: some View {
+        // The project can be deleted (inbox order) while this sheet is open.
+        if project.isLive { content } else { Color.clear.onAppear { dismiss() } }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Header — breadcrumb only, no chrome.
             Text(breadcrumb)

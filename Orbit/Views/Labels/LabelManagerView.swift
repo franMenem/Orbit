@@ -10,6 +10,10 @@ struct LabelManagerView: View {
     @State private var labelToDelete: Orbit.Label?
 
     var body: some View {
+        if workspace.isLive { content } else { Color.clear.onAppear { dismiss() } }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             // Header
             HStack(spacing: 8) {

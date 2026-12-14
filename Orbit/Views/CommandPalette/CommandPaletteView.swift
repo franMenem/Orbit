@@ -16,7 +16,7 @@ struct CommandPaletteView: View {
             query: query,
             selection: selection,
             appActions: appActions,
-            workspaces: workspaces
+            workspaces: workspaces.live
         )
     }
 

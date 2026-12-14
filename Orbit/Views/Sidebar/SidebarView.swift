@@ -6,7 +6,7 @@ struct SidebarView: View {
     @Environment(AppActions.self) private var appActions
     @Environment(iCloudStatus.self) private var cloudStatus
     @Environment(\.modelContext) private var context
-    @Query(sort: \Workspace.createdAt) private var workspaces: [Workspace]
+    @Query(sort: \Workspace.createdAt) private var allWorkspaces: [Workspace]
     @State private var labelManagerWorkspace: Workspace?
     @State private var addHovered = false
 
@@ -15,6 +15,20 @@ struct SidebarView: View {
     // SwiftUI — so the project rename "did nothing". Presenting from here fixes it.
     @State private var projectToEdit: Project?
     @State private var projectToDelete: Project?
+
+    /// Rows and menus never see a workspace that was deleted behind the query's back
+    /// (e.g. by the inbox importer) — reading a dead model traps.
+    private var workspaces: [Workspace] { allWorkspaces.live }
+
+    /// Sheet/dialog state can hold a model deleted by the inbox importer while the
+    /// sheet is open: expose only the live ones (a dead one dismisses the sheet).
+    private var liveProjectToEdit: Binding<Project?> {
+        Binding(get: { projectToEdit.flatMap { $0.isLive ? $0 : nil } }, set: { projectToEdit = $0 })
+    }
+    private var liveProjectToDelete: Project? { projectToDelete.flatMap { $0.isLive ? $0 : nil } }
+    private var liveLabelManagerWorkspace: Binding<Workspace?> {
+        Binding(get: { labelManagerWorkspace.flatMap { $0.isLive ? $0 : nil } }, set: { labelManagerWorkspace = $0 })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -86,21 +100,21 @@ struct SidebarView: View {
         .overlay(alignment: .trailing) {
             Rectangle().fill(Nocturne.divider).frame(width: 1)
         }
-        .sheet(item: $labelManagerWorkspace) { ws in
+        .sheet(item: liveLabelManagerWorkspace) { ws in
             LabelManagerView(workspace: ws)
         }
         // Project rename/description — presented from the stable SidebarView.
-        .sheet(item: $projectToEdit) { project in
+        .sheet(item: liveProjectToEdit) { project in
             ProjectEditSheet(project: project)
         }
         .confirmationDialog(
-            "Delete project \"\(projectToDelete?.name ?? "")\" and all its issues?",
-            isPresented: Binding(get: { projectToDelete != nil },
+            "Delete project \"\(liveProjectToDelete?.name ?? "")\" and all its issues?",
+            isPresented: Binding(get: { liveProjectToDelete != nil },
                                  set: { if !$0 { projectToDelete = nil } }),
             titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if let project = projectToDelete { deleteProject(project) }
+                if let project = liveProjectToDelete { deleteProject(project) }
             }
             Button("Cancel", role: .cancel) { projectToDelete = nil }
         }
@@ -129,9 +143,7 @@ struct SidebarView: View {
     }
 
     private func deleteProject(_ project: Project) {
-        if selection.selectedProject?.persistentModelID == project.persistentModelID {
-            selection.selectedProject = nil
-        }
+        selection.projectWillBeDeleted(project)
         context.delete(project)
         try? context.save()
         projectToDelete = nil
@@ -340,9 +352,7 @@ private struct WorkspaceRow: View {
             isPresented: $showDeleteConfirm, titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if workspace.unwrappedProjects.contains(where: {
-                    $0.persistentModelID == selection.selectedProject?.persistentModelID
-                }) { selection.selectedProject = nil }
+                selection.workspaceWillBeDeleted(workspace)
                 context.delete(workspace); try? context.save()
             }
         }
@@ -445,6 +455,10 @@ private struct ProjectEditSheet: View {
     }
 
     var body: some View {
+        if project.isLive { content } else { Color.clear.onAppear { dismiss() } }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: DS.Space.lg) {
             Text("Edit Project").font(.headline).foregroundStyle(Nocturne.text)
 

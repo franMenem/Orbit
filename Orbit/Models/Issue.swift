@@ -31,11 +31,11 @@ final class Issue {
     var comments: [Comment]? = []
 
     var unwrappedLabels: [Label] {
-        (labels ?? []).sorted { $0.name < $1.name }
+        (labels ?? []).live.sorted { $0.name < $1.name }
     }
 
     var unwrappedComments: [Comment] {
-        (comments ?? []).sorted { $0.createdAt < $1.createdAt }
+        (comments ?? []).live.sorted { $0.createdAt < $1.createdAt }
     }
 
     init(title: String = "") {
@@ -44,6 +44,12 @@ final class Issue {
 }
 
 extension Issue {
+    /// First 3 alphanumeric characters of the name, uppercased ("ISS" if none).
+    static func codePrefix(forProjectName name: String) -> String {
+        let letters = name.uppercased().filter { $0.isLetter || $0.isNumber }
+        return letters.isEmpty ? "ISS" : String(letters.prefix(3))
+    }
+
     /// Generates the next sequential code for an issue about to be created in
     /// `project`, e.g. "FSL-3". Prefix = first 3 alphanumeric characters of
     /// the project name, uppercased (falls back to "ISS" if the name has
@@ -51,8 +57,7 @@ extension Issue {
     /// issues + 1, so it keeps counting even if the project was renamed and
     /// its prefix changed along the way.
     static func makeCode(for project: Project) -> String {
-        let letters = project.name.uppercased().filter { $0.isLetter || $0.isNumber }
-        let prefix = letters.isEmpty ? "ISS" : String(letters.prefix(3))
+        let prefix = codePrefix(forProjectName: project.name)
 
         let maxN = project.unwrappedIssues
             .compactMap { $0.code.split(separator: "-").last }
@@ -65,15 +70,16 @@ extension Issue {
 
 // MARK: - Live-model guard
 
-extension Issue {
-    /// False once the issue was deleted (pending or saved) or detached from its
+extension PersistentModel {
+    /// False once the model was deleted (pending or saved) or detached from its
     /// context. Reading any stored property of a non-live model traps inside
-    /// SwiftData, so views that hold an `[Issue]` / `Issue?` across a delete done
-    /// outside the view update cycle (e.g. the inbox importer) must check this first.
+    /// SwiftData, so views that hold a model (or an array of them) across a delete
+    /// done outside the view update cycle (e.g. the inbox importer) must check
+    /// this first. Applies to Issue, Project, Workspace, Label and SavedView.
     var isLive: Bool { !isDeleted && modelContext != nil }
 }
 
-extension Sequence where Element == Issue {
-    /// Drops deleted/detached issues. Cheap; safe to call in a view body.
-    var live: [Issue] { filter(\.isLive) }
+extension Sequence where Element: PersistentModel {
+    /// Drops deleted/detached models. Cheap; safe to call in a view body.
+    var live: [Element] { filter(\.isLive) }
 }

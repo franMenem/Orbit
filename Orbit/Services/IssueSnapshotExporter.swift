@@ -118,18 +118,25 @@ final class IssueSnapshotExporter {
 
     // MARK: - Atomic write
 
-    /// Temp file in the same folder + replace: the Python reader never sees a half-written file.
     private func write(_ data: Data) throws {
+        try AtomicFileWriter.write(data, to: exportURL)
+    }
+}
+
+/// Temp file in the same folder + replace: the Python reader never sees a half-written file.
+enum AtomicFileWriter {
+    static func write(_ data: Data, to url: URL) throws {
         let fm = FileManager.default
-        let dir = exportURL.deletingLastPathComponent()
+        let dir = url.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let tmp = dir.appendingPathComponent(".issues-\(UUID().uuidString).tmp")
+        let base = url.deletingPathExtension().lastPathComponent   // "issues", "structure"
+        let tmp = dir.appendingPathComponent(".\(base)-\(UUID().uuidString).tmp")
         try data.write(to: tmp)
         do {
-            if fm.fileExists(atPath: exportURL.path) {
-                _ = try fm.replaceItemAt(exportURL, withItemAt: tmp)
+            if fm.fileExists(atPath: url.path) {
+                _ = try fm.replaceItemAt(url, withItemAt: tmp)
             } else {
-                try fm.moveItem(at: tmp, to: exportURL)
+                try fm.moveItem(at: tmp, to: url)
             }
         } catch {
             try? fm.removeItem(at: tmp)

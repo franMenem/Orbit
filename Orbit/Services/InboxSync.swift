@@ -4,7 +4,7 @@ import os
 
 /// Orchestrates synchronization with the local API: imports the inbox (on
 /// launch, when the app becomes active and live via a watcher), and keeps the
-/// `Export/issues.json` snapshot up to date (after each import and after any
+/// `Export/issues.json` and `Export/structure.json` snapshots up to date (after each import and after any
 /// UI save, with debounce).
 final class InboxSync {
     static let logger = Logger(subsystem: "com.fran.Orbit", category: "InboxSync")
@@ -14,6 +14,7 @@ final class InboxSync {
 
     let importer: InboxImporter
     let exporter: IssueSnapshotExporter
+    let structureExporter: StructureSnapshotExporter
     private let exportDebounce: Duration
     private let watchDebounce: TimeInterval
 
@@ -24,10 +25,15 @@ final class InboxSync {
 
     init(importer: InboxImporter = InboxImporter(),
          exporter: IssueSnapshotExporter = IssueSnapshotExporter(),
+         structureExporter: StructureSnapshotExporter? = nil,
          exportDebounce: Duration = .seconds(1),
          watchDebounce: TimeInterval = 0.4) {
         self.importer = importer
         self.exporter = exporter
+        // By default structure.json lives next to issues.json (so a test that points
+        // the issues exporter at a temp folder never touches the real Export/).
+        self.structureExporter = structureExporter ?? StructureSnapshotExporter(
+            exportURL: exporter.exportURL.deletingLastPathComponent().appendingPathComponent("structure.json"))
         self.exportDebounce = exportDebounce
         self.watchDebounce = watchDebounce
     }
@@ -45,6 +51,7 @@ final class InboxSync {
 
         // Export on launch (before the import: Python can already read something).
         exporter.export(from: context)
+        structureExporter.export(from: context)
 
         // Any save (UI or import) → export with ~1 s debounce.
         saveObserver = NotificationCenter.default.addObserver(
@@ -79,6 +86,7 @@ final class InboxSync {
             Self.logger.notice("Import: \(summary.imported) created, \(summary.updated) updated, \(summary.deleted) deleted, \(summary.failed) failed")
         }
         exporter.export(from: context)   // if nothing changed, it doesn't rewrite
+        structureExporter.export(from: context)
     }
 
     private func scheduleExport() {
@@ -88,6 +96,7 @@ final class InboxSync {
             try? await Task.sleep(for: self.exportDebounce)
             guard !Task.isCancelled, let context = self.context else { return }
             self.exporter.export(from: context)
+            self.structureExporter.export(from: context)
         }
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftData
 
 /// Shared selection state owned by RootSplitView and injected via .environment.
 /// Children read it with @Environment(Selection.self) — never instantiate their own copy.
@@ -23,5 +24,41 @@ final class Selection {
                 selectedIssue = nil
             }
         }
+    }
+
+    // MARK: - Deletions done outside the UI (inbox importer)
+
+    /// Call BEFORE `project` is deleted: drops every reference that would
+    /// otherwise point at a dead model.
+    func projectWillBeDeleted(_ project: Project) {
+        let id = project.persistentModelID
+        if selectedProject?.persistentModelID == id {
+            selectedProject = nil   // also clears selectedIssue / selectedSavedView
+        }
+        if selectedIssue?.project?.persistentModelID == id {
+            selectedIssue = nil
+        }
+    }
+
+    /// Call BEFORE `workspace` is deleted (cascade: its projects, issues, saved views).
+    func workspaceWillBeDeleted(_ workspace: Workspace) {
+        let id = workspace.persistentModelID
+        if selectedProject?.workspace?.persistentModelID == id {
+            selectedProject = nil
+        }
+        if selectedSavedView?.workspace?.persistentModelID == id {
+            selectedSavedView = nil
+        }
+        if selectedIssue?.project?.workspace?.persistentModelID == id {
+            selectedIssue = nil
+        }
+    }
+
+    /// Drops any selection that points at a model that is no longer live
+    /// (safety net; the `willDelete…` hooks are the primary mechanism).
+    func dropDeadReferences() {
+        if let p = selectedProject, !p.isLive { selectedProject = nil }
+        if let v = selectedSavedView, !v.isLive { selectedSavedView = nil }
+        if let i = selectedIssue, !i.isLive { selectedIssue = nil }
     }
 }

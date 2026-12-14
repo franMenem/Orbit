@@ -45,6 +45,18 @@ final class InboxImporter {
         case unknownCode(String)
         case ambiguousCode(String)
         case projectWithoutWorkspace
+        // Project / workspace orders
+        case emptyWorkspaceName
+        case invalidAccentHex(String)
+        case unknownWorkspace(String)
+        case ambiguousWorkspace(String)
+        case unknownProject(String)
+        case ambiguousProject(String)
+        case duplicateWorkspaceName(String)
+        case duplicateProjectName(String)
+        case lastWorkspace
+        case workspaceNotEmpty(name: String, projects: Int)
+        case noChanges
 
         var errorDescription: String? {
             switch self {
@@ -57,12 +69,29 @@ final class InboxImporter {
             case .unknownCode(let c):       "no issue exists with code \(c)"
             case .ambiguousCode(let c):     "more than one issue has code \(c)"
             case .projectWithoutWorkspace:  "the project has no workspace (labels cannot be resolved)"
+            case .emptyWorkspaceName:       "empty workspace name"
+            case .invalidAccentHex(let h):  "invalid accent_hex: \(h) (expected \"\" or #RRGGBB)"
+            case .unknownWorkspace(let n):  "no workspace named \"\(n)\""
+            case .ambiguousWorkspace(let n): "more than one workspace is named \"\(n)\""
+            case .unknownProject(let n):    "no project named \"\(n)\""
+            case .ambiguousProject(let n):  "more than one project is named \"\(n)\""
+            case .duplicateWorkspaceName(let n): "a workspace named \"\(n)\" already exists"
+            case .duplicateProjectName(let n):   "a project named \"\(n)\" already exists (project names are unique across all workspaces)"
+            case .lastWorkspace:            "cannot delete the last workspace"
+            case .workspaceNotEmpty(let n, let c): "workspace \"\(n)\" still has \(c) project(s); pass \"force\": true to delete it together with its projects and issues"
+            case .noChanges:                "the update has no changes (no field to update)"
             }
         }
     }
 
     enum Action: String {
         case create, update, delete
+        case createWorkspace = "create_workspace"
+        case updateWorkspace = "update_workspace"
+        case deleteWorkspace = "delete_workspace"
+        case createProject   = "create_project"
+        case updateProject   = "update_project"
+        case deleteProject   = "delete_project"
     }
 
     /// Shape of a `create` JSON. Unknown `status`/`priority` values make
@@ -172,6 +201,19 @@ final class InboxImporter {
     /// the UI can drop references (e.g. `selection.selectedIssue`).
     var willDeleteIssue: ((Issue) -> Void)?
 
+    /// Called right before a project is deleted by a `delete_project` order
+    /// (its issues go with it), so the UI can drop references to it.
+    var willDeleteProject: ((Project) -> Void)?
+
+    /// Called right before a workspace is deleted by a `delete_workspace` order
+    /// (its projects, issues, labels and saved views go with it).
+    var willDeleteWorkspace: ((Workspace) -> Void)?
+
+    /// Called after `update_project` moved a project to another workspace
+    /// (labels of its issues were re-resolved in the destination), so views can
+    /// reset state tied to the old workspace's labels.
+    var didMoveProject: ((Project) -> Void)?
+
     init(inboxURL: URL = InboxImporter.defaultInboxURL) {
         self.inboxURL = inboxURL
     }
@@ -223,7 +265,7 @@ final class InboxImporter {
 
     // MARK: - Private
 
-    private enum Outcome { case imported, duplicate, updated, deleted }
+    enum Outcome { case imported, duplicate, updated, deleted }
 
     /// Regular `*.json` files in the Inbox (no subfolders like Failed/), oldest first.
     private func pendingFiles() throws -> [URL] {
@@ -258,6 +300,18 @@ final class InboxImporter {
             return try update(try decoder.decode(UpdatePayload.self, from: data), in: context)
         case .delete:
             return try delete(try decoder.decode(DeletePayload.self, from: data), in: context)
+        case .createWorkspace:
+            return try createWorkspace(try decoder.decode(CreateWorkspacePayload.self, from: data), in: context)
+        case .updateWorkspace:
+            return try updateWorkspace(try decoder.decode(UpdateWorkspacePayload.self, from: data), in: context)
+        case .deleteWorkspace:
+            return try deleteWorkspace(try decoder.decode(DeleteWorkspacePayload.self, from: data), in: context)
+        case .createProject:
+            return try createProject(try decoder.decode(CreateProjectPayload.self, from: data), in: context)
+        case .updateProject:
+            return try updateProject(try decoder.decode(UpdateProjectPayload.self, from: data), in: context)
+        case .deleteProject:
+            return try deleteProject(try decoder.decode(DeleteProjectPayload.self, from: data), in: context)
         }
     }
 
@@ -442,7 +496,7 @@ final class InboxImporter {
     /// of the project's workspace). They are matched by name (trim, case-insensitive,
     /// the oldest wins); missing ones are created like `NewLabelSheet.create()`
     /// (first color of the palette). Empty names are ignored, duplicates are collapsed.
-    private func resolveLabels(named names: [String], in workspace: Workspace, context: ModelContext)
+    func resolveLabels(named names: [String], in workspace: Workspace, context: ModelContext)
         -> (all: [Orbit.Label], created: [Orbit.Label]) {
         var all: [Orbit.Label] = []
         var created: [Orbit.Label] = []
@@ -468,7 +522,7 @@ final class InboxImporter {
     }
 
     /// Both sides of the relationship, like `IssueLabelsValue.toggle`.
-    private func link(_ labels: [Orbit.Label], to issue: Issue) {
+    func link(_ labels: [Orbit.Label], to issue: Issue) {
         for label in labels {
             if issue.labels == nil { issue.labels = [] }
             issue.labels?.append(label)
@@ -477,7 +531,7 @@ final class InboxImporter {
         }
     }
 
-    private func unlinkAllLabels(of issue: Issue) {
+    func unlinkAllLabels(of issue: Issue) {
         for label in issue.labels ?? [] {
             label.issues?.removeAll { $0.persistentModelID == issue.persistentModelID }
         }
@@ -505,7 +559,7 @@ final class InboxImporter {
         return (project, true)
     }
 
-    private static func normalize(_ s: String) -> String {
+    static func normalize(_ s: String) -> String {
         s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 

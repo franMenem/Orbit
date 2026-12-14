@@ -15,10 +15,10 @@ struct ContentPaneView: View {
 
     var body: some View {
         Group {
-            if let project = selection.selectedProject {
+            if let project = selection.selectedProject, project.isLive {
                 ProjectContentView(project: project, mode: $mode,
                                    onNewIssue: { newIssueProject = project })
-            } else if let savedView = selection.selectedSavedView {
+            } else if let savedView = selection.selectedSavedView, savedView.isLive {
                 savedViewContent(savedView: savedView)
             } else {
                 ContentUnavailableView(
@@ -33,7 +33,8 @@ struct ContentPaneView: View {
         .background(Nocturne.bg)
         .onChange(of: appActions.createIssueSignal) { handleCreateIssue() }
         .onChange(of: appActions.pendingMode)       { handlePendingMode() }
-        .sheet(item: $newIssueProject) { project in
+        .sheet(item: Binding(get: { newIssueProject.flatMap { $0.isLive ? $0 : nil } },
+                             set: { newIssueProject = $0 })) { project in
             NewIssueSheet(project: project) { issue in
                 selection.selectedIssue = issue
             }

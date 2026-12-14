@@ -34,8 +34,9 @@ struct RootSplitView: View {
     /// titlebar label. Falls back across project/saved-view selection since
     /// the two are mutually exclusive (see `Selection`).
     private var selectedWorkspaceName: String? {
-        selection.selectedProject?.workspace?.name
-            ?? selection.selectedSavedView?.workspace?.name
+        let project = selection.selectedProject.flatMap { $0.isLive ? $0 : nil }
+        let view = selection.selectedSavedView.flatMap { $0.isLive ? $0 : nil }
+        return project?.workspace?.name ?? view?.workspace?.name
     }
 
     #if os(macOS)
@@ -105,6 +106,18 @@ struct RootSplitView: View {
                 // A `delete` from the inbox must not leave the detail panel pointing at a deleted issue.
                 if selection.selectedIssue?.persistentModelID == issue.persistentModelID {
                     selection.selectedIssue = nil
+                }
+            }
+            InboxSync.shared.importer.willDeleteProject = { [selection] project in
+                selection.projectWillBeDeleted(project)
+            }
+            InboxSync.shared.importer.willDeleteWorkspace = { [selection] workspace in
+                selection.workspaceWillBeDeleted(workspace)
+            }
+            InboxSync.shared.importer.didMoveProject = { [selection, filterState] project in
+                // Label filters hold the OLD workspace's label ids: they would hide every issue.
+                if selection.selectedProject?.persistentModelID == project.persistentModelID {
+                    filterState.labelIDs = []
                 }
             }
             InboxSync.shared.startFromUI(context: modelContext)
