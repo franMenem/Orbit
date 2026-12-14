@@ -22,15 +22,23 @@ main.py
 """
 
 import json
-import tempfile
+import os
+
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "testkit"))
+import orbit_testkit as testkit  # installs the write guard: keep it before product code
+
+from orbit_api import inbox
 from orbit_api.inbox import save_new_issue
-from orbit_api.models import NewIssue
+from orbit_api.models import IssuePriority, IssueStatus, NewIssue
+
+env = testkit.Env()
 
 
 def new_inbox_dir():
-    return Path(tempfile.mkdtemp())
+    return env.new_dir()
 
 
 def test_returns_the_issue_with_an_id():
@@ -62,9 +70,100 @@ def test_leaves_no_temporary_files():
     assert names == [f"{data['id']}.json"], f"Something extra was left: {names}"
 
 
+def test_write_is_atomic_tmp_then_rename():
+    """The data goes to <id>.tmp and is renamed to <id>.json in one step.
+
+    The guard records every write-ish operation, so this also catches a
+    direct write to the .json (what Orbit could read half-written), and it
+    does not matter whether the code renames with Path.replace, os.replace or
+    os.rename.
+    """
+    inbox_dir = new_inbox_dir()
+    with testkit.record_writes() as events:
+        data = save_new_issue(NewIssue(title="Atomic", project="P"), inbox_dir)
+    final = os.path.realpath(inbox_dir / f"{data['id']}.json").casefold()
+    temp = os.path.realpath(inbox_dir / f"{data['id']}.tmp").casefold()
+
+    writes = [
+        paths[0]
+        for op, paths in events
+        if op in ("write_text", "write_bytes", "open-write", "os.open-write", "touch")
+    ]
+    assert temp in writes, "the data has to be written to <id>.tmp first"
+    assert final not in writes, (
+        "the .json must never be written directly (Orbit could read it half-written)"
+    )
+    renames = [
+        paths
+        for op, paths in events
+        if op in ("replace", "rename", "os.replace", "os.rename")
+    ]
+    assert (temp, final) in renames, (
+        f"the .tmp has to be renamed to the .json in one step, saw: {renames}"
+    )
+    first_write = next(i for i, (op, paths) in enumerate(events) if paths and paths[0] == temp)
+    rename_at = next(i for i, (op, paths) in enumerate(events) if paths == (temp, final))
+    assert first_write < rename_at, "the .tmp has to be written BEFORE the rename"
+    assert not (inbox_dir / f"{data['id']}.tmp").exists()
+
+
+def test_enum_values_match_orbit_swift():
+    assert [s.value for s in IssueStatus] == [
+        "backlog", "todo", "inProgress", "done", "cancelled"
+    ]
+    assert [p.value for p in IssuePriority] == [0, 1, 2, 3, 4]
+    assert IssueStatus.cancelled.value == "cancelled", "double l, like the Swift enum"
+
+
+def test_issue_with_every_status_and_priority_is_written_exactly():
+    inbox_dir = new_inbox_dir()
+    for status in IssueStatus:
+        for priority in IssuePriority:
+            data = save_new_issue(
+                NewIssue(title="T", project="P", status=status, priority=priority),
+                inbox_dir,
+            )
+            on_disk = json.loads(
+                (inbox_dir / f"{data['id']}.json").read_text(encoding="utf-8")
+            )
+            assert on_disk["status"] == status.value and on_disk["priority"] == priority.value
+
+
+def test_get_pending_orders_reads_only_top_level_json():
+    inbox_dir = new_inbox_dir()
+    data = save_new_issue(NewIssue(title="Pending", project="P"), inbox_dir)
+    # What Orbit leaves around: a Failed/ folder with a .json it could not
+    # apply, and a half-written .tmp. Neither is a pending order.
+    (inbox_dir / "Failed").mkdir()
+    (inbox_dir / "Failed" / "broken.json").write_text(
+        json.dumps({"id": "failed-one", "title": "Failed"}), encoding="utf-8"
+    )
+    (inbox_dir / "half-written.tmp").write_text('{"id": "tm', encoding="utf-8")
+    (inbox_dir / ".DS_Store").write_text("junk", encoding="utf-8")
+    pending = inbox.get_pending_orders(inbox_dir)
+    assert [p["id"] for p in pending] == [data["id"]], (
+        f"only the top-level .json counts, got {[p.get('id') for p in pending]}"
+    )
+    assert inbox.get_pending_orders(inbox_dir / "missing") == []
+
+
+def test_get_issue_matches_the_exact_code_only():
+    for code in testkit.FIXTURE_CODES:
+        assert inbox.get_issue(env.export, code)["code"] == code
+        assert inbox.get_issue(env.export, code.lower())["code"] == code
+    for bad in testkit.UNKNOWN_CODES:
+        assert inbox.get_issue(env.export, bad) is None, f"{bad!r} must not match"
+
+
 if __name__ == "__main__":
-    test_returns_the_issue_with_an_id()
-    test_writes_json_with_date_and_non_ascii_characters()
-    test_creates_the_folder_if_missing()
-    test_leaves_no_temporary_files()
+    with env:
+        test_returns_the_issue_with_an_id()
+        test_writes_json_with_date_and_non_ascii_characters()
+        test_creates_the_folder_if_missing()
+        test_leaves_no_temporary_files()
+        test_write_is_atomic_tmp_then_rename()
+        test_enum_values_match_orbit_swift()
+        test_issue_with_every_status_and_priority_is_written_exactly()
+        test_get_pending_orders_reads_only_top_level_json()
+        test_get_issue_matches_the_exact_code_only()
     print("inbox.py OK. Now run the other API tests too.")

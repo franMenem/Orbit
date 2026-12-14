@@ -56,18 +56,19 @@ The tests are scripts, not pytest. From `integrations/`:
 for f in mcp/test_*.py; do uv run python "$f"; done
 ```
 
-They read the real `Export/issues.json` (open Orbit once so it exists) but never write to the real inbox:
+They are hermetic and never write to Orbit's real folders:
 
-1. `server.INBOX_DIR` is pointed at a temporary directory for the duration of the test.
-2. A second temporary "trap" directory is patched over `orbit_api.inbox.INBOX`. If a tool ever bypasses `INBOX_DIR` and uses the real-inbox constant directly, the file lands in the trap and the test fails.
-3. Both are restored in a `finally`, and the test asserts the real inbox folder is unchanged.
+1. The first import of every script is `testkit/orbit_testkit.py`, which installs a write guard: any write (`Path.write_text`, `open(..., "w")`, `os.replace`, `mkdir`, ...) whose resolved target is under `~/Library/Application Support/Orbit` raises `RealOrbitWriteError` immediately, even if the code hardcodes the path.
+2. The tools read a fixture export written to a temp dir (`inbox.EXPORT` is patched to it). The fixture uses `TST-n` codes, so a leaked order could never touch a real issue.
+3. `server.INBOX_DIR` is pointed at a temp inbox. The "real" constant `inbox.INBOX` is patched to a second temp "trap" dir: if a tool bypasses `INBOX_DIR`, the file lands in the trap and the test fails.
+4. When the script ends (even after a failed assert) the temp dirs are removed, and the real `Inbox/` folder (all entries, not only `*.json`) is checked to be unchanged.
 
 | File | Covers |
 | --- | --- |
-| `test_model.py` | the `Issue` model against the real export (types, enums, required fields) |
+| `test_model.py` | the `Issue` model against the fixture export (types, enums, exact values, with and without due date) |
 | `test_list_issues.py` | `list_issues` |
-| `test_list_projects.py` | `list_projects` |
-| `test_get_issue.py` | `get_issue`, including case-insensitivity and near-miss codes |
-| `test_create_issue.py` | `create_issue`: order content, defaults, one file per call |
-| `test_update_issue.py` | `update_issue`: only sent fields travel, `due_date: null`, error paths |
-| `test_delete_issue.py` | `delete_issue`: order content, error paths |
+| `test_list_projects.py` | `list_projects`: more than 10 mixed-case projects, duplicates, plain `sorted(set(...))` |
+| `test_get_issue.py` | `get_issue`, including case-insensitivity, prefix (`TST-1` vs `TST-10`) and substring codes |
+| `test_create_issue.py` | `create_issue`: order content, defaults, atomic write, invalid input writes nothing |
+| `test_update_issue.py` | `update_issue`: only sent fields travel, `due_date: null`, exact enum values, error paths |
+| `test_delete_issue.py` | `delete_issue`: order content, prefix codes, error paths (also through `call_tool`) |

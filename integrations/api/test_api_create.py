@@ -54,21 +54,34 @@ main.py
 """
 
 import json
-import tempfile
+import os
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "testkit"))
+import orbit_testkit as testkit  # installs the write guard: keep it before product code
 
 from fastapi.testclient import TestClient
 
 import orbit_api.main
+from orbit_api import inbox
+from orbit_api.models import IssuePriority, IssueStatus
+
+env = testkit.Env()
+client = TestClient(orbit_api.main.app)
 
 
 def new_inbox_dir():
-    """A temporary empty folder, different every time."""
-    return Path(tempfile.mkdtemp())
+    """A temporary empty folder, different every time (deleted when the Env exits)."""
+    return env.new_dir()
 
 
-orbit_api.main.INBOX = new_inbox_dir()  # these tests never touch the real inbox
-client = TestClient(orbit_api.main.app)
+def point_at_temp_dirs():
+    """Point the code at the temp inbox / fixture export; trap the 'real' constants."""
+    env.patch(orbit_api.main, "INBOX", env.inbox)
+    env.patch(orbit_api.main, "EXPORT", env.export)
+    env.patch(inbox, "INBOX", env.trap)  # if an endpoint uses this, the trap fills up
+    env.patch(inbox, "EXPORT", env.trap / "issues.json")
 
 
 def test_creates_minimal_issue_with_defaults():
@@ -222,6 +235,23 @@ def test_get_ignores_what_is_not_json():
     assert len(client.get("/issues/pendientes").json()) == 1
 
 
+def test_get_ignores_failed_folder_and_leftover_tmp():
+    """Orbit moves orders it cannot apply to Failed/; a crash can leave a .tmp."""
+    orbit_api.main.INBOX = new_inbox_dir()
+    created = client.post("/issues", json={"title": "A", "project": "P"}).json()
+    failed = orbit_api.main.INBOX / "Failed"
+    failed.mkdir()
+    (failed / "old.json").write_text(
+        json.dumps({"id": "failed-order", "title": "Failed", "project": "P"}),
+        encoding="utf-8",
+    )
+    (orbit_api.main.INBOX / "half.tmp").write_text('{"id": "x', encoding="utf-8")
+    items = client.get("/issues/pendientes").json()
+    assert [item["id"] for item in items] == [created["id"]], (
+        f"only the top-level .json is pending, got {[i.get('id') for i in items]}"
+    )
+
+
 # ------------------------------------------------------- labels and solution
 
 
@@ -249,6 +279,58 @@ def test_labels_and_solution_are_saved():
     assert in_file["labels"] == ["bug", "api"], "The labels must reach the file"
 
 
+def test_every_status_and_priority_is_accepted_and_saved_exactly():
+    orbit_api.main.INBOX = new_inbox_dir()
+    for status in IssueStatus:
+        for priority in IssuePriority:
+            response = client.post(
+                "/issues",
+                json={
+                    "title": "T",
+                    "project": "P",
+                    "status": status.value,
+                    "priority": priority.value,
+                },
+            )
+            assert response.status_code == 201, response.text
+            data = response.json()
+            assert data["status"] == status.value and data["priority"] == priority.value
+            on_disk = json.loads(
+                (orbit_api.main.INBOX / f"{data['id']}.json").read_text(encoding="utf-8")
+            )
+            assert on_disk == data
+
+
+def test_wrong_enum_spellings_give_422():
+    for bad in ("canceled", "in_progress", "inprogress", "Done", ""):
+        response = client.post(
+            "/issues", json={"title": "X", "project": "P", "status": bad}
+        )
+        assert response.status_code == 422, f"status {bad!r} must be rejected"
+    for bad in (-1, 5, "high"):
+        response = client.post(
+            "/issues", json={"title": "X", "project": "P", "priority": bad}
+        )
+        assert response.status_code == 422, f"priority {bad!r} must be rejected"
+
+
+def test_writes_go_to_tmp_then_rename_to_json():
+    orbit_api.main.INBOX = new_inbox_dir()
+    with testkit.record_writes() as events:
+        data = client.post("/issues", json={"title": "A", "project": "P"}).json()
+    final = os.path.realpath(orbit_api.main.INBOX / f"{data['id']}.json").casefold()
+    temp = os.path.realpath(orbit_api.main.INBOX / f"{data['id']}.tmp").casefold()
+    direct = [
+        paths
+        for op, paths in events
+        if paths and paths[0] == final and "replace" not in op and "rename" not in op
+    ]
+    assert not direct, "the endpoint wrote the .json directly instead of .tmp + rename"
+    assert any(paths == (temp, final) for op, paths in events), (
+        "the .tmp has to be renamed to the .json"
+    )
+
+
 def test_labels_must_be_a_list():
     response = client.post(
         "/issues", json={"title": "A", "project": "P", "labels": "bug"}
@@ -257,30 +339,37 @@ def test_labels_must_be_a_list():
 
 
 if __name__ == "__main__":
-    test_creates_minimal_issue_with_defaults()
-    test_creates_full_issue()
-    test_each_issue_has_its_own_id()
-    test_missing_title_gives_422()
-    test_empty_title_gives_422()
-    test_invalid_status_gives_422()
-    test_out_of_range_priority_gives_422()
-    test_invalid_date_gives_422()
-    print("Create OK")
+    with env:
+        point_at_temp_dirs()
+        test_creates_minimal_issue_with_defaults()
+        test_creates_full_issue()
+        test_each_issue_has_its_own_id()
+        test_missing_title_gives_422()
+        test_empty_title_gives_422()
+        test_invalid_status_gives_422()
+        test_out_of_range_priority_gives_422()
+        test_invalid_date_gives_422()
+        print("Create OK")
 
-    test_creates_one_json_per_issue()
-    test_json_with_date_and_non_ascii_characters()
-    test_creates_the_folder_if_it_does_not_exist()
-    test_invalid_request_writes_nothing()
-    test_each_issue_is_a_different_file()
-    print("Inbox OK")
+        test_creates_one_json_per_issue()
+        test_json_with_date_and_non_ascii_characters()
+        test_creates_the_folder_if_it_does_not_exist()
+        test_invalid_request_writes_nothing()
+        test_each_issue_is_a_different_file()
+        test_every_status_and_priority_is_accepted_and_saved_exactly()
+        test_wrong_enum_spellings_give_422()
+        test_writes_go_to_tmp_then_rename_to_json()
+        print("Inbox OK")
 
-    test_get_without_folder_returns_empty_list()
-    test_get_returns_the_created_issues()
-    test_get_returns_the_full_content()
-    test_get_ignores_what_is_not_json()
-    print("Pending OK")
+        test_get_without_folder_returns_empty_list()
+        test_get_returns_the_created_issues()
+        test_get_returns_the_full_content()
+        test_get_ignores_what_is_not_json()
+        test_get_ignores_failed_folder_and_leftover_tmp()
+        print("Pending OK")
 
-    test_labels_and_solution_defaults()
-    test_labels_and_solution_are_saved()
-    test_labels_must_be_a_list()
-    print("Orbit API create tests complete")
+        test_labels_and_solution_defaults()
+        test_labels_and_solution_are_saved()
+        test_labels_must_be_a_list()
+        print("Orbit API create tests complete")
+    print("test_api_create OK")

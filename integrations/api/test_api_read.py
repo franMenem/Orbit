@@ -26,92 +26,100 @@ main.py
 """
 
 import json
-import tempfile
+
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "testkit"))
+import orbit_testkit as testkit  # installs the write guard: keep it before product code
 
 from fastapi.testclient import TestClient
 
-from orbit_api import main
+from orbit_api import inbox, main
 
-ISSUE_1 = {
-    "code": "ORB-1",
-    "title": "Review the configuration",
-    "project": "Orbit",
-    "details": "",
-    "solution": "",
-    "status": "todo",
-    "priority": 2,
-    "due_date": None,
-    "labels": ["api"],
-    "created_at": "2026-11-06T09:00:00Z",
-    "updated_at": "2026-11-06T09:00:00Z",
-}
-ISSUE_2 = {
-    "code": "ORB-2",
-    "title": "Fix the login",
-    "project": "Orbit",
-    "details": "",
-    "solution": "",
-    "status": "inProgress",
-    "priority": 3,
-    "due_date": "2026-11-10",
-    "labels": ["bug"],
-    "created_at": "2026-11-06T10:00:00Z",
-    "updated_at": "2026-11-06T10:30:00Z",
-}
-
-
-def new_temp_dir():
-    return Path(tempfile.mkdtemp())
-
-
-def export(issues):
-    """Simulate what Orbit does: write the list to a temporary issues.json."""
-    main.EXPORT = new_temp_dir() / "issues.json"
-    main.EXPORT.write_text(json.dumps(issues, ensure_ascii=False), encoding="utf-8")
-
-
-main.INBOX = new_temp_dir()  # never the real inbox
-main.EXPORT = new_temp_dir() / "does-not-exist.json"  # never the real export
+env = testkit.Env()
 client = TestClient(main.app)
+
+# The fixture export (see testkit/orbit_testkit.py): TST-n codes, TST-10 listed
+# before TST-1, all statuses/priorities, >10 projects.
+ISSUES = testkit.fixture_issues()
+BY_CODE = {issue["code"]: issue for issue in ISSUES}
+
+
+def use_export(issues):
+    """Simulate what Orbit does: write the list to a temporary issues.json."""
+    path = env.new_dir() / "issues.json"
+    path.write_text(json.dumps(issues, ensure_ascii=False), encoding="utf-8")
+    main.EXPORT = path
+
+
+def point_at_temp_dirs():
+    env.patch(main, "INBOX", env.inbox)
+    env.patch(main, "EXPORT", env.export)
+    env.patch(inbox, "INBOX", env.trap)
+    env.patch(inbox, "EXPORT", env.trap / "issues.json")
 
 
 def test_get_without_export_returns_empty_list():
-    main.EXPORT = new_temp_dir() / "not-yet" / "issues.json"
+    main.EXPORT = env.new_dir() / "not-yet" / "issues.json"
     response = client.get("/issues")
     assert response.status_code == 200
     assert response.json() == []
 
 
 def test_get_returns_what_orbit_exported():
-    export([ISSUE_1, ISSUE_2])
-    assert client.get("/issues").json() == [ISSUE_1, ISSUE_2]
+    use_export(ISSUES)
+    assert client.get("/issues").json() == ISSUES
+
+
+def test_fixture_export_is_the_default_one():
+    main.EXPORT = env.export
+    assert client.get("/issues").json() == ISSUES
 
 
 def test_get_by_code():
-    export([ISSUE_1, ISSUE_2])
-    response = client.get("/issues/ORB-2")
-    assert response.status_code == 200
-    assert response.json() == ISSUE_2
+    use_export(ISSUES)
+    for code, issue in BY_CODE.items():
+        response = client.get(f"/issues/{code}")
+        assert response.status_code == 200
+        assert response.json() == issue, f"{code} came back as another issue"
+
+
+def test_prefix_code_returns_the_exact_issue():
+    """TST-1 is a prefix of TST-10 and TST-11, which come first in the export."""
+    use_export(ISSUES)
+    assert client.get("/issues/TST-1").json()["code"] == "TST-1"
+    assert client.get("/issues/TST-10").json()["code"] == "TST-10"
+    assert client.get("/issues/TST-11").json()["code"] == "TST-11"
+    assert client.get("/issues/tst-1").json()["code"] == "TST-1"
 
 
 def test_get_by_code_is_case_insensitive():
-    export([ISSUE_1, ISSUE_2])
-    assert client.get("/issues/orb-2").json()["code"] == "ORB-2"
+    use_export(ISSUES)
+    assert client.get("/issues/tst-2").json()["code"] == "TST-2"
+    assert client.get("/issues/Tst-2").json()["code"] == "TST-2"
 
 
 def test_get_unknown_code_gives_404():
-    export([ISSUE_1, ISSUE_2])
-    assert client.get("/issues/ORB-99").status_code == 404
+    use_export(ISSUES)
+    assert client.get("/issues/TST-99").status_code == 404
+
+
+def test_partial_codes_give_404():
+    """A prefix or a substring of a real code is not that code."""
+    use_export(ISSUES)
+    for bad in ("TST-", "ST-1", "TST-100", "TST-0", "TS", "ZZZ-12345"):
+        response = client.get(f"/issues/{bad}")
+        assert response.status_code == 404, f"{bad!r} must not match any issue"
 
 
 def test_get_code_without_export_gives_404():
-    main.EXPORT = new_temp_dir() / "issues.json"
-    assert client.get("/issues/ORB-1").status_code == 404
+    main.EXPORT = env.new_dir() / "issues.json"
+    assert client.get("/issues/TST-1").status_code == 404
 
 
 def test_pending_still_works():
-    main.INBOX = new_temp_dir()
+    main.INBOX = env.new_dir()
     client.post("/issues", json={"title": "A", "project": "P"})
     response = client.get("/issues/pendientes")
     assert response.status_code == 200, "Is /issues/{code} swallowing it?"
@@ -119,11 +127,17 @@ def test_pending_still_works():
 
 
 if __name__ == "__main__":
-    test_get_without_export_returns_empty_list()
-    test_get_returns_what_orbit_exported()
-    test_get_by_code()
-    test_get_by_code_is_case_insensitive()
-    test_get_unknown_code_gives_404()
-    test_get_code_without_export_gives_404()
-    test_pending_still_works()
-    print("Orbit API read tests complete")
+    with env:
+        point_at_temp_dirs()
+        test_get_without_export_returns_empty_list()
+        test_get_returns_what_orbit_exported()
+        test_fixture_export_is_the_default_one()
+        test_get_by_code()
+        test_prefix_code_returns_the_exact_issue()
+        test_get_by_code_is_case_insensitive()
+        test_get_unknown_code_gives_404()
+        test_partial_codes_give_404()
+        test_get_code_without_export_gives_404()
+        test_pending_still_works()
+        print("Orbit API read tests complete")
+    print("test_api_read OK")

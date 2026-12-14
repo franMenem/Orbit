@@ -43,6 +43,8 @@ integrations/
 │   │   ├── main.py         # FastAPI app
 │   │   └── new_issue.py    # CLI to create an issue
 │   └── test_*.py           # script-style tests
+├── testkit/
+│   └── orbit_testkit.py    # shared by the tests: write guard + fixture export
 └── mcp/
     ├── pyproject.toml      # package `orbit-mcp`, depends on `orbit-api`
     ├── server.py           # the MCP server
@@ -83,5 +85,5 @@ The tests are plain scripts, not pytest. Each one prints an `OK` line and fails 
 for f in api/test_*.py mcp/test_*.py; do uv run python "$f"; done
 ```
 
-- The `api/` tests use temporary folders for both the inbox and the export, so they need nothing from Orbit.
-- The `mcp/` tests read the real `Export/issues.json` (open Orbit at least once so it exists). They never write to the real inbox; see [`mcp/README.md`](mcp/README.md#tests).
+- Every test is hermetic: it reads a fixture export (`TST-n` codes, never Orbit's real ones) and writes to temporary folders, so none of them needs Orbit's export or touches Orbit's real folders.
+- Each script first imports the shared helper [`testkit/orbit_testkit.py`](testkit/orbit_testkit.py), which installs a **write guard**: any write whose target is under `~/Library/Application Support/Orbit` raises `RealOrbitWriteError` before anything is written (see [`mcp/README.md`](mcp/README.md#tests)). `api/test_guard.py` tests the guard itself against a temporary folder.

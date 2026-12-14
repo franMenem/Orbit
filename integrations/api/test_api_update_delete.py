@@ -36,41 +36,37 @@ main.py
 """
 
 import json
-import tempfile
+
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "testkit"))
+import orbit_testkit as testkit  # installs the write guard: keep it before product code
 
 from fastapi.testclient import TestClient
 
-from orbit_api import main
+from orbit_api import inbox, main
+from orbit_api.models import IssuePriority, IssueStatus
 
-ISSUE_1 = {
-    "code": "ORB-1",
-    "title": "Review the configuration",
-    "project": "Orbit",
-    "details": "",
-    "solution": "",
-    "status": "todo",
-    "priority": 2,
-    "due_date": "2026-11-20",
-    "labels": ["api"],
-    "created_at": "2026-11-06T09:00:00Z",
-    "updated_at": "2026-11-06T09:00:00Z",
-}
-
-
-def new_temp_dir():
-    return Path(tempfile.mkdtemp())
+env = testkit.Env()
+client = TestClient(main.app)
 
 
 def prepare():
-    """A fake export with ISSUE_1 and an empty inbox, both temporary."""
-    main.EXPORT = new_temp_dir() / "issues.json"
-    main.EXPORT.write_text(json.dumps([ISSUE_1], ensure_ascii=False), encoding="utf-8")
-    main.INBOX = new_temp_dir()
+    """The fixture export and an empty temp inbox."""
+    main.EXPORT = env.export
+    main.INBOX = env.new_dir()
+
+
+def point_at_temp_dirs():
+    env.patch(main, "INBOX", env.inbox)
+    env.patch(main, "EXPORT", env.export)
+    env.patch(inbox, "INBOX", env.trap)  # if an endpoint uses this, the trap fills up
+    env.patch(inbox, "EXPORT", env.trap / "issues.json")
 
 
 def files_in_inbox():
-    return list(main.INBOX.glob("*.json"))
+    return sorted(p.name for p in main.INBOX.iterdir())
 
 
 def read_command(data):
@@ -78,21 +74,16 @@ def read_command(data):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-main.INBOX = new_temp_dir()  # never the real inbox
-main.EXPORT = new_temp_dir() / "does-not-exist.json"  # never the real export
-client = TestClient(main.app)
-
-
 # ------------------------------------------------------------------ PATCH
 
 
 def test_patch_writes_an_update_command():
     prepare()
-    response = client.patch("/issues/ORB-1", json={"status": "done"})
+    response = client.patch("/issues/TST-2", json={"status": "done"})
     assert response.status_code == 202
     data = response.json()
     assert data["action"] == "update"
-    assert data["code"] == "ORB-1"
+    assert data["code"] == "TST-2"
     assert data["status"] == "done"
     assert len(data["id"]) == 36
     assert set(data) == {"action", "id", "code", "status"}, (
@@ -103,8 +94,8 @@ def test_patch_writes_an_update_command():
 
 def test_patch_uses_orbits_code():
     prepare()
-    data = client.patch("/issues/orb-1", json={"priority": 4}).json()
-    assert data["code"] == "ORB-1"
+    data = client.patch("/issues/tst-2", json={"priority": 4}).json()
+    assert data["code"] == "TST-2"
 
 
 def test_patch_several_fields():
@@ -115,39 +106,72 @@ def test_patch_several_fields():
         "labels": ["api", "urgent"],
         "due_date": "2026-12-01",
     }
-    data = client.patch("/issues/ORB-1", json=changes).json()
+    data = client.patch("/issues/TST-2", json=changes).json()
     for field, value in changes.items():
         assert data[field] == value, f"{field} did not arrive correctly"
 
 
+def test_patch_every_status_and_priority_travels_exactly():
+    prepare()
+    for status in IssueStatus:
+        data = client.patch("/issues/TST-2", json={"status": status.value}).json()
+        assert data["status"] == status.value
+        assert read_command(data)["status"] == status.value
+    for priority in IssuePriority:
+        data = client.patch("/issues/TST-2", json={"priority": priority.value}).json()
+        assert data["priority"] == priority.value
+
+
+def test_patch_wrong_enum_spelling_gives_422_and_writes_nothing():
+    prepare()
+    for body in ({"status": "canceled"}, {"status": "in_progress"}, {"priority": 5}):
+        assert client.patch("/issues/TST-2", json=body).status_code == 422
+    assert files_in_inbox() == []
+
+
 def test_patch_due_date_null_is_sent():
     prepare()
-    data = client.patch("/issues/ORB-1", json={"due_date": None}).json()
+    data = client.patch("/issues/TST-2", json={"due_date": None}).json()
     assert "due_date" in data, "due_date: null means 'clear the date'"
     assert data["due_date"] is None
 
 
 def test_patch_unknown_code_gives_404_and_writes_nothing():
     prepare()
-    response = client.patch("/issues/ORB-99", json={"status": "done"})
+    response = client.patch("/issues/TST-99", json={"status": "done"})
     assert response.status_code == 404
+    assert files_in_inbox() == []
+
+
+def test_patch_prefix_code_updates_the_exact_issue():
+    prepare()
+    assert client.patch("/issues/TST-1", json={"status": "done"}).json()["code"] == "TST-1"
+    assert client.patch("/issues/TST-10", json={"status": "done"}).json()["code"] == "TST-10"
+    assert client.patch("/issues/tst-11", json={"status": "done"}).json()["code"] == "TST-11"
+
+
+def test_patch_partial_code_gives_404_and_writes_nothing():
+    prepare()
+    for bad in ("TST-", "ST-1", "TST-100", "TS"):
+        response = client.patch(f"/issues/{bad}", json={"status": "done"})
+        assert response.status_code == 404, f"{bad!r} must not match any issue"
     assert files_in_inbox() == []
 
 
 def test_patch_invalid_gives_422_and_writes_nothing():
     prepare()
     assert (
-        client.patch("/issues/ORB-1", json={"status": "super-urgent"}).status_code
+        client.patch("/issues/TST-2", json={"status": "super-urgent"}).status_code
         == 422
     )
-    assert client.patch("/issues/ORB-1", json={"title": ""}).status_code == 422
-    assert client.patch("/issues/ORB-1", json={"priority": 9}).status_code == 422
+    assert client.patch("/issues/TST-2", json={"title": ""}).status_code == 422
+    assert client.patch("/issues/TST-2", json={"priority": 9}).status_code == 422
     assert files_in_inbox() == []
 
 
 def test_patch_empty_gives_422_and_writes_nothing():
     prepare()
-    assert client.patch("/issues/ORB-1", json={}).status_code == 422
+    assert client.patch("/issues/TST-2", json={}).status_code == 422
     assert files_in_inbox() == []
 
 
@@ -156,18 +180,32 @@ def test_patch_empty_gives_422_and_writes_nothing():
 
 def test_delete_writes_a_delete_command():
     prepare()
-    response = client.delete("/issues/orb-1")
+    response = client.delete("/issues/tst-2")
     assert response.status_code == 202
     data = response.json()
     assert data["action"] == "delete"
-    assert data["code"] == "ORB-1"
+    assert data["code"] == "TST-2"
     assert set(data) == {"action", "id", "code"}
     assert read_command(data) == data
 
 
+def test_delete_prefix_code_deletes_the_exact_issue():
+    prepare()
+    assert client.delete("/issues/TST-1").json()["code"] == "TST-1"
+    assert client.delete("/issues/TST-10").json()["code"] == "TST-10"
+    assert client.delete("/issues/TST-11").json()["code"] == "TST-11"
+
+
 def test_delete_unknown_code_gives_404_and_writes_nothing():
     prepare()
-    assert client.delete("/issues/ORB-99").status_code == 404
+    assert client.delete("/issues/TST-99").status_code == 404
+    assert files_in_inbox() == []
+
+
+def test_delete_partial_code_gives_404_and_writes_nothing():
+    prepare()
+    for bad in ("TST-", "ST-1", "TST-100", "TS"):
+        assert client.delete(f"/issues/{bad}").status_code == 404, f"{bad!r}"
     assert files_in_inbox() == []
 
 
@@ -182,14 +220,23 @@ def test_post_is_unchanged():
 
 
 if __name__ == "__main__":
-    test_patch_writes_an_update_command()
-    test_patch_uses_orbits_code()
-    test_patch_several_fields()
-    test_patch_due_date_null_is_sent()
-    test_patch_unknown_code_gives_404_and_writes_nothing()
-    test_patch_invalid_gives_422_and_writes_nothing()
-    test_patch_empty_gives_422_and_writes_nothing()
-    test_delete_writes_a_delete_command()
-    test_delete_unknown_code_gives_404_and_writes_nothing()
-    test_post_is_unchanged()
-    print("Orbit API update/delete tests complete")
+    with env:
+        point_at_temp_dirs()
+        test_patch_writes_an_update_command()
+        test_patch_uses_orbits_code()
+        test_patch_several_fields()
+        test_patch_every_status_and_priority_travels_exactly()
+        test_patch_wrong_enum_spelling_gives_422_and_writes_nothing()
+        test_patch_due_date_null_is_sent()
+        test_patch_unknown_code_gives_404_and_writes_nothing()
+        test_patch_prefix_code_updates_the_exact_issue()
+        test_patch_partial_code_gives_404_and_writes_nothing()
+        test_patch_invalid_gives_422_and_writes_nothing()
+        test_patch_empty_gives_422_and_writes_nothing()
+        test_delete_writes_a_delete_command()
+        test_delete_prefix_code_deletes_the_exact_issue()
+        test_delete_unknown_code_gives_404_and_writes_nothing()
+        test_delete_partial_code_gives_404_and_writes_nothing()
+        test_post_is_unchanged()
+        print("Orbit API update/delete tests complete")
+    print("test_api_update_delete OK")

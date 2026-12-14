@@ -33,14 +33,17 @@ new_issue.py
 """
 
 import json
-import tempfile
+
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "testkit"))
+import orbit_testkit as testkit  # installs the write guard: keep it before product code
+
+from orbit_api import inbox, new_issue
 from orbit_api.new_issue import main
 
-
-def new_inbox_dir():
-    return Path(tempfile.mkdtemp())
+env = testkit.Env()
 
 
 def read_only_issue(inbox_dir):
@@ -50,7 +53,7 @@ def read_only_issue(inbox_dir):
 
 
 def test_minimal_issue():
-    inbox_dir = new_inbox_dir()
+    inbox_dir = env.new_dir()
     code = main(["Pay the taxes", "--project", "Personal", "--inbox", str(inbox_dir)])
     assert code == 0
     data = read_only_issue(inbox_dir)
@@ -61,7 +64,7 @@ def test_minimal_issue():
 
 
 def test_full_issue():
-    inbox_dir = new_inbox_dir()
+    inbox_dir = env.new_dir()
     code = main(
         [
             "Fix the login",
@@ -96,14 +99,14 @@ def test_full_issue():
 
 
 def test_invalid_priority_returns_1_and_writes_nothing():
-    inbox_dir = new_inbox_dir()
+    inbox_dir = env.new_dir()
     code = main(["X", "--project", "P", "--priority", "9", "--inbox", str(inbox_dir)])
     assert code == 1
     assert list(inbox_dir.glob("*.json")) == []
 
 
 def test_invalid_status_returns_1():
-    inbox_dir = new_inbox_dir()
+    inbox_dir = env.new_dir()
     code = main(
         ["X", "--project", "P", "--status", "super-urgent", "--inbox", str(inbox_dir)]
     )
@@ -111,7 +114,7 @@ def test_invalid_status_returns_1():
 
 
 def test_empty_title_returns_1():
-    inbox_dir = new_inbox_dir()
+    inbox_dir = env.new_dir()
     assert main(["", "--project", "P", "--inbox", str(inbox_dir)]) == 1
 
 
@@ -124,11 +127,42 @@ def test_missing_project_makes_argparse_exit():
         raise AssertionError("Without --project it should exit")
 
 
+def test_inbox_option_is_honoured_not_the_default():
+    """With --inbox the order lands THERE and nowhere else (the trap stays empty)."""
+    inbox_dir = env.new_dir()
+    assert main(["X", "--project", "P", "--inbox", str(inbox_dir)]) == 0
+    assert len(list(inbox_dir.glob("*.json"))) == 1
+    assert env.trap_entries() == [], "the CLI ignored --inbox and used the default"
+
+
+def test_inbox_default_is_the_inbox_constant():
+    """Without --inbox the folder is new_issue.INBOX. Checked with a stub, so
+    nothing is written anywhere."""
+    seen = []
+    original = new_issue.save_new_issue
+    new_issue.save_new_issue = lambda issue, inbox_dir: seen.append(inbox_dir) or {"id": "stub"}
+    try:
+        assert main(["X", "--project", "P"]) == 0
+    finally:
+        new_issue.save_new_issue = original
+    assert seen == [new_issue.INBOX], (
+        f"the default --inbox has to be the INBOX constant, it was {seen}"
+    )
+    assert env.trap_entries() == [], "nothing may be written in this check"
+
+
 if __name__ == "__main__":
-    test_minimal_issue()
-    test_full_issue()
-    test_invalid_priority_returns_1_and_writes_nothing()
-    test_invalid_status_returns_1()
-    test_empty_title_returns_1()
-    test_missing_project_makes_argparse_exit()
+    with env:
+        # The 'real' constants point at the trap: if the CLI ignores --inbox
+        # the order lands there and the test fails.
+        env.patch(new_issue, "INBOX", env.trap)
+        env.patch(inbox, "INBOX", env.trap)
+        test_minimal_issue()
+        test_full_issue()
+        test_invalid_priority_returns_1_and_writes_nothing()
+        test_invalid_status_returns_1()
+        test_empty_title_returns_1()
+        test_missing_project_makes_argparse_exit()
+        test_inbox_option_is_honoured_not_the_default()
+        test_inbox_default_is_the_inbox_constant()
     print("new_issue.py OK")

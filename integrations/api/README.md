@@ -11,7 +11,7 @@ The `orbit_api` package: everything needed to talk to Orbit through its inbox an
 
 ## Run the API
 
-From `integrations/api/`:
+From `integrations/api/` (or with the loop in the [top README](../README.md#tests)):
 
 ```sh
 uv run fastapi dev orbit_api/main.py
@@ -43,7 +43,7 @@ Options: `--project` (required), `--details`, `--solution`, `--status`, `--prior
 
 ## Tests
 
-From `integrations/api/`:
+From `integrations/api/` (or with the loop in the [top README](../README.md#tests)):
 
 ```sh
 for f in test_*.py; do uv run python "$f"; done
@@ -51,10 +51,11 @@ for f in test_*.py; do uv run python "$f"; done
 
 | File | Covers |
 | --- | --- |
-| `test_inbox.py` | `save_new_issue`: atomic write, folder creation, no leftover temp files |
+| `test_guard.py` | the write guard itself (against a temporary folder) |
+| `test_inbox.py` | `save_new_issue`: atomic write (`.tmp` then rename), folder creation, no leftovers; `get_pending_orders` ignores `Failed/` and `.tmp`; exact code lookup; enum values |
 | `test_api_create.py` | `POST /issues`, validation errors, `GET /issues/pendientes` |
-| `test_api_read.py` | `GET /issues` and `GET /issues/{code}` against a fake export |
+| `test_api_read.py` | `GET /issues` and `GET /issues/{code}` against the fixture export (prefix and substring codes give 404) |
 | `test_api_update_delete.py` | `PATCH` and `DELETE` commands, 404/422 paths |
-| `test_new_issue_cli.py` | the CLI, including exit codes |
+| `test_new_issue_cli.py` | the CLI, including exit codes, `--inbox` being honoured and its default |
 
-All of them replace `INBOX` / `EXPORT` with temporary paths, so nothing is written to the real inbox.
+All of them are hermetic: they point `main.INBOX` / `main.EXPORT` at a temp inbox and a fixture export (`TST-n` codes), patch the "real" constants in `orbit_api.inbox` at a trap folder that must stay empty, and run under the write guard from `../testkit/orbit_testkit.py`, which aborts any write under `~/Library/Application Support/Orbit`.
