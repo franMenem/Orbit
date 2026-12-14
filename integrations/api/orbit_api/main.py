@@ -1,34 +1,34 @@
 """
-main.py: la API HTTP (FastAPI) para cargar y manejar issues de Orbit.
+main.py: the HTTP API (FastAPI) to create and manage Orbit issues.
 
-Acá viven solo las cosas de HTTP: rutas, códigos de estado y errores
-(HTTPException). Todo lo que tiene que ver con archivos está en bandeja.py.
+Only HTTP things live here: routes, status codes and errors (HTTPException).
+Everything related to files is in inbox.py.
 
-Cómo se conecta con Orbit (detalle en bandeja.py):
+How it connects with Orbit (details in inbox.py):
 
-    cliente (curl / Claude) ─► esta API ─► Inbox/*.json ─► Orbit las aplica
+    client (curl / Claude) ─► this API ─► Inbox/*.json ─► Orbit applies them
                                   ▲
                                   └──────── Export/issues.json ◄─ Orbit
 
-  - Para crear, editar o borrar, la API deja una orden en la bandeja
-    (BANDEJA). Orbit la aplica después, por eso PATCH y DELETE responden 202.
-  - Para leer issues, la API lee el snapshot que Orbit escribe (EXPORT).
+  - To create, update or delete, the API leaves an order in the inbox
+    (INBOX). Orbit applies it later, which is why PATCH and DELETE answer 202.
+  - To read issues, the API reads the snapshot Orbit writes (EXPORT).
 
-Los endpoints leen BANDEJA y EXPORT de este módulo y se los pasan a las
-funciones de bandeja.py. Los tests reemplazan `main.BANDEJA` / `main.EXPORT`
-por carpetas temporales para no escribir nunca en la bandeja real.
+The endpoints read INBOX and EXPORT from this module and pass them to the
+functions in inbox.py. Tests replace `main.INBOX` / `main.EXPORT` with
+temporary folders so they never write to the real inbox.
 """
 
 from fastapi import FastAPI, HTTPException, status
 
-from .bandeja import (
-    BANDEJA,
+from .inbox import (
     EXPORT,
+    INBOX,
     delete_issue,
     get_all_issues,
     get_issue,
-    get_issue_pendientes,
-    guardar_en_bandeja,
+    get_pending_orders,
+    save_new_issue,
     update_issue,
 )
 from .models import IssueUpdate, NewIssue
@@ -38,77 +38,78 @@ app = FastAPI()
 
 @app.post("/issues", status_code=status.HTTP_201_CREATED)
 async def create_issue(issue: NewIssue):
-    """Crea una issue nueva: deja la orden en la bandeja para que Orbit la importe.
+    """Create a new issue: leave the order in the inbox for Orbit to import.
 
-    Body: NewIssue (FastAPI lo valida solo; si es inválido responde 422).
-    Responde 201 con la issue y su "id".
+    Body: NewIssue (FastAPI validates it by itself; an invalid one answers 422).
+    Answers 201 with the issue and its "id".
     """
-    return guardar_en_bandeja(issue, BANDEJA)
+    return save_new_issue(issue, INBOX)
 
 
 @app.get("/issues")
 async def get_issues():
-    """Devuelve todas las issues que Orbit tiene (según su último export).
+    """Return all the issues Orbit has (according to its latest export).
 
-    Responde 200 con una lista; vacía si el export todavía no existe.
+    Answers 200 with a list; empty if the export does not exist yet.
     """
     return get_all_issues(EXPORT)
 
 
-# Esta ruta tiene que declararse ANTES de "/issues/{code}": FastAPI prueba las
-# rutas de arriba para abajo, y si no, "pendientes" se interpretaría como un code.
+# This route has to be declared BEFORE "/issues/{code}": FastAPI tries routes
+# from top to bottom, and otherwise "pendientes" would be interpreted as a code.
+# The path keeps its original name ("pendientes" = pending) because renaming it
+# would change the public HTTP contract.
 @app.get("/issues/pendientes")
 async def read_issue():
-    """Devuelve las órdenes que están en la bandeja y Orbit todavía no aplicó.
+    """Return the orders sitting in the inbox that Orbit has not applied yet.
 
-    Responde 200 con una lista; vacía si no hay ninguna.
+    Answers 200 with a list; empty if there are none.
     """
-    return get_issue_pendientes(BANDEJA)
+    return get_pending_orders(INBOX)
 
 
 @app.get("/issues/{code}")
 async def get_ticket(code):
-    """Devuelve una issue por su código (ej. "ORB-1"; no distingue mayúsculas).
+    """Return one issue by its code (e.g. "ORB-1"; case-insensitive).
 
-    Responde 200 con la issue, o 404 si no está en el export de Orbit.
+    Answers 200 with the issue, or 404 if it is not in Orbit's export.
     """
     ticket = get_issue(EXPORT, code)
     if ticket is None:
-        raise HTTPException(status_code=404, detail="No se ha encontrado el ticket")
+        raise HTTPException(status_code=404, detail="Ticket not found")
     return ticket
 
 
 @app.patch("/issues/{code}", status_code=status.HTTP_202_ACCEPTED)
-async def update_ticket(code: str, cambios: IssueUpdate):
-    """Pide a Orbit que edite una issue; solo cambia los campos que mandes.
+async def update_ticket(code: str, changes: IssueUpdate):
+    """Ask Orbit to update an issue; only the fields you send change.
 
-    Body: IssueUpdate (todos los campos opcionales).
-    Responde 202 (Accepted: Orbit la aplica después) con la orden escrita,
-    404 si el code no existe, o 422 si el body no trae ningún campo.
+    Body: IssueUpdate (every field is optional).
+    Answers 202 (Accepted: Orbit applies it later) with the order written,
+    404 if the code does not exist, or 422 if the body has no fields.
     """
-    # exclude_unset=True: deja solo los campos que el cliente mandó de verdad.
-    # Sin esto irían todos, y los que no mandó pisarían los valores de Orbit
-    # con None. Un "due_date": null explícito sí cuenta: significa "borrale la
-    # fecha". mode="json" es para que fechas y enums se puedan escribir como JSON.
-    datos = cambios.model_dump(mode="json", exclude_unset=True)
-    if not datos:
-        raise HTTPException(
-            status_code=422, detail="No mandaste ningún campo para cambiar"
-        )
-    orden = update_issue(code, datos, EXPORT, BANDEJA)
-    if orden is None:
-        raise HTTPException(status_code=404, detail="No existe ese ticket")
-    return orden
+    # exclude_unset=True: keeps only the fields the client really sent.
+    # Without it all of them would go, and the ones not sent would overwrite
+    # Orbit's values with None. An explicit "due_date": null does count: it
+    # means "clear the date". mode="json" is so dates and enums can be
+    # written as JSON.
+    data = changes.model_dump(mode="json", exclude_unset=True)
+    if not data:
+        raise HTTPException(status_code=422, detail="No fields to change were sent")
+    order = update_issue(code, data, EXPORT, INBOX)
+    if order is None:
+        raise HTTPException(status_code=404, detail="That ticket does not exist")
+    return order
 
 
 @app.delete("/issues/{code}", status_code=status.HTTP_202_ACCEPTED)
 async def delete_ticket(code):
-    """Pide a Orbit que borre una issue.
+    """Ask Orbit to delete an issue.
 
-    Responde 202 (Accepted: Orbit la borra después) con la orden escrita,
-    o 404 si el code no existe.
+    Answers 202 (Accepted: Orbit deletes it later) with the order written,
+    or 404 if the code does not exist.
     """
-    deleted = delete_issue(code, EXPORT, BANDEJA)
+    deleted = delete_issue(code, EXPORT, INBOX)
     if deleted is None:
-        raise HTTPException(status_code=404, detail="No existe ese ticket")
+        raise HTTPException(status_code=404, detail="That ticket does not exist")
     return deleted

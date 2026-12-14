@@ -1,32 +1,31 @@
 """
-models.py: los modelos Pydantic y los enums de las issues.
+models.py: the Pydantic models and the enums for issues.
 
-Pydantic valida los datos que llegan (por la API o por el script de línea de
-comandos) antes de escribirlos en la bandeja de Orbit. Los enums espejan los
-de Orbit (que está hecho en Swift), así que los valores tienen que coincidir
-exactamente con los de allá.
+Pydantic validates incoming data (from the API or from the command-line
+script) before it is written to Orbit's inbox. The enums mirror Orbit's own
+(the app is written in Swift), so the values must match theirs exactly.
 """
 
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 
 from pydantic import BaseModel, Field
 
 
 class IssueStatus(str, Enum):
-    """Estado de una issue. Los valores son los strings que usa Orbit."""
+    """Status of an issue. The values are the strings Orbit uses."""
 
     backlog = "backlog"
     todo = "todo"
-    # El nombre en Python es in_progress, pero el valor es "inProgress" porque
-    # así se llama el raw value en el enum de Swift.
+    # The Python name is in_progress, but the value is "inProgress" because
+    # that is the raw value in the Swift enum.
     in_progress = "inProgress"
     done = "done"
     cancelled = "cancelled"
 
 
 class IssuePriority(int, Enum):
-    """Prioridad de una issue, de 0 (ninguna) a 4 (urgente), como en Orbit."""
+    """Priority of an issue, from 0 (none) to 4 (urgent), as in Orbit."""
 
     none = 0
     low = 1
@@ -36,27 +35,35 @@ class IssuePriority(int, Enum):
 
 
 class NewIssue(BaseModel):
-    """Datos para crear una issue nueva.
+    """Data to create a new issue.
 
-    Solo `title` y `project` son obligatorios; el resto tiene un valor por defecto.
+    Only `title` and `project` are required; the rest have a default value.
     """
 
-    title: str = Field(min_length=1)  # no se permite un título vacío
+    title: str = Field(min_length=1)  # an empty title is not allowed
     project: str
     details: str = ""
     status: IssueStatus = IssueStatus.backlog
     priority: IssuePriority = IssuePriority.none
-    # Puede ser una fecha o None; por defecto es None (sin fecha).
+    # Either a date or None; defaults to None (no date).
     due_date: date | None = None
     solution: str = ""
     labels: list[str] = []
 
 
-class IssueUpdate(BaseModel):
-    """Datos para editar una issue: todos opcionales, en un PATCH solo viene lo que cambia.
+class Issue(NewIssue):
+    """Data returned when reading issues (as exported by Orbit)."""
 
-    Por eso el default es None. Para distinguir "no lo mandó" de "mandó null"
-    (ej. borrar la fecha) se usa exclude_unset en main.py.
+    code: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class IssueUpdate(BaseModel):
+    """Data to update an issue: all optional, a PATCH only carries what changes.
+
+    That is why the default is None. To tell "not sent" apart from "sent null"
+    (e.g. clearing the date), exclude_unset is used when dumping the model.
     """
 
     title: str | None = Field(default=None, min_length=1)
