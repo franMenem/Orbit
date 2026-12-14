@@ -65,7 +65,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import main
+import orbit_api.main
 
 
 def nueva_bandeja():
@@ -73,8 +73,10 @@ def nueva_bandeja():
     return Path(tempfile.mkdtemp())
 
 
-main.BANDEJA = nueva_bandeja()  # los tests del paso 1 no tocan la bandeja real
-client = TestClient(main.app)
+orbit_api.main.BANDEJA = (
+    nueva_bandeja()
+)  # los tests del paso 1 no tocan la bandeja real
+client = TestClient(orbit_api.main.app)
 
 
 def test_crea_issue_minima_con_defaults():
@@ -147,9 +149,9 @@ def test_fecha_invalida_da_422():
 
 
 def test_crea_un_json_por_issue():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     datos = client.post("/issues", json={"title": "A", "project": "P"}).json()
-    archivo = main.BANDEJA / f"{datos['id']}.json"
+    archivo = orbit_api.main.BANDEJA / f"{datos['id']}.json"
     assert archivo.exists(), f"No encontré {archivo.name} en la bandeja"
     assert json.loads(archivo.read_text(encoding="utf-8")) == datos, (
         "El archivo tiene que tener lo mismo que devuelve la respuesta"
@@ -157,49 +159,49 @@ def test_crea_un_json_por_issue():
 
 
 def test_json_con_fecha_y_tildes():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     issue = {
         "title": "Revisar la configuración",
         "project": "Orbit",
         "due_date": "2026-11-10",
     }
     datos = client.post("/issues", json=issue).json()
-    texto = (main.BANDEJA / f"{datos['id']}.json").read_text(encoding="utf-8")
+    texto = (orbit_api.main.BANDEJA / f"{datos['id']}.json").read_text(encoding="utf-8")
     assert "2026-11-10" in texto
     assert "configuración" in texto, "Las tildes tienen que quedar tal cual"
 
 
 def test_crea_la_carpeta_si_no_existe():
-    main.BANDEJA = nueva_bandeja() / "Orbit" / "Inbox"
+    orbit_api.main.BANDEJA = nueva_bandeja() / "Orbit" / "Inbox"
     datos = client.post("/issues", json={"title": "A", "project": "P"}).json()
-    assert (main.BANDEJA / f"{datos['id']}.json").exists()
+    assert (orbit_api.main.BANDEJA / f"{datos['id']}.json").exists()
 
 
 def test_request_invalido_no_escribe_nada():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     client.post("/issues", json={"title": "", "project": "P"})
-    assert list(main.BANDEJA.iterdir()) == []
+    assert list(orbit_api.main.BANDEJA.iterdir()) == []
 
 
 def test_cada_issue_es_un_archivo_distinto():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     client.post("/issues", json={"title": "A", "project": "P"})
     client.post("/issues", json={"title": "B", "project": "P"})
-    assert len(list(main.BANDEJA.glob("*.json"))) == 2
+    assert len(list(orbit_api.main.BANDEJA.glob("*.json"))) == 2
 
 
 # ---------------------------------------------------------------- paso 3
 
 
 def test_get_sin_carpeta_devuelve_lista_vacia():
-    main.BANDEJA = nueva_bandeja() / "todavia" / "no" / "existe"
+    orbit_api.main.BANDEJA = nueva_bandeja() / "todavia" / "no" / "existe"
     respuesta = client.get("/issues/pendientes")
     assert respuesta.status_code == 200
     assert respuesta.json() == []
 
 
 def test_get_devuelve_las_issues_creadas():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     a = client.post("/issues", json={"title": "A", "project": "P"}).json()
     b = client.post("/issues", json={"title": "B", "project": "P"}).json()
     lista = client.get("/issues/pendientes").json()
@@ -208,7 +210,7 @@ def test_get_devuelve_las_issues_creadas():
 
 
 def test_get_devuelve_el_contenido_completo():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     creada = client.post(
         "/issues",
         json={
@@ -223,10 +225,10 @@ def test_get_devuelve_el_contenido_completo():
 
 
 def test_get_ignora_lo_que_no_es_json():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     client.post("/issues", json={"title": "A", "project": "P"})
-    (main.BANDEJA / ".DS_Store").write_text("basura de macOS")
-    (main.BANDEJA / "notas.txt").write_text("esto no es una issue")
+    (orbit_api.main.BANDEJA / ".DS_Store").write_text("basura de macOS")
+    (orbit_api.main.BANDEJA / "notas.txt").write_text("esto no es una issue")
     assert len(client.get("/issues/pendientes").json()) == 1
 
 
@@ -234,14 +236,14 @@ def test_get_ignora_lo_que_no_es_json():
 
 
 def test_labels_y_solution_por_defecto():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     datos = client.post("/issues", json={"title": "A", "project": "P"}).json()
     assert datos["solution"] == ""
     assert datos["labels"] == []
 
 
 def test_labels_y_solution_se_guardan():
-    main.BANDEJA = nueva_bandeja()
+    orbit_api.main.BANDEJA = nueva_bandeja()
     issue = {
         "title": "Arreglar el login",
         "project": "Orbit",
@@ -252,7 +254,7 @@ def test_labels_y_solution_se_guardan():
     assert datos["solution"] == "Faltaba renovar el token"
     assert datos["labels"] == ["bug", "api"]
     en_archivo = json.loads(
-        (main.BANDEJA / f"{datos['id']}.json").read_text(encoding="utf-8")
+        (orbit_api.main.BANDEJA / f"{datos['id']}.json").read_text(encoding="utf-8")
     )
     assert en_archivo["labels"] == ["bug", "api"], (
         "Los labels tienen que llegar al archivo"

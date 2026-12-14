@@ -33,7 +33,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import main
+from orbit_api import main
 
 ISSUE_1 = {
     "code": "ORB-1",

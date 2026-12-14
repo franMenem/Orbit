@@ -40,7 +40,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from nueva_issue import main
+from orbit_api.nueva_issue import main
 
 
 def nueva_carpeta():

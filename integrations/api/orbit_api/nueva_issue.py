@@ -15,8 +15,8 @@ import sys
 
 from pydantic import ValidationError
 
-from bandeja import BANDEJA, guardar_en_bandeja
-from models import NewIssue
+from .bandeja import BANDEJA, guardar_en_bandeja
+from .models import NewIssue
 
 
 def main(argumentos) -> int:

@@ -27,8 +27,8 @@ import json
 import tempfile
 from pathlib import Path
 
-from bandeja import guardar_en_bandeja
-from models import NewIssue
+from orbit_api.bandeja import guardar_en_bandeja
+from orbit_api.models import NewIssue
 
 
 def nueva_carpeta():

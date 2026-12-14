@@ -21,7 +21,7 @@ por carpetas temporales para no escribir nunca en la bandeja real.
 
 from fastapi import FastAPI, HTTPException, status
 
-from bandeja import (
+from .bandeja import (
     BANDEJA,
     EXPORT,
     delete_issue,
@@ -31,7 +31,7 @@ from bandeja import (
     guardar_en_bandeja,
     update_issue,
 )
-from models import IssueUpdate, NewIssue
+from .models import IssueUpdate, NewIssue
 
 app = FastAPI()
 
