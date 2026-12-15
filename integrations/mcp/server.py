@@ -176,23 +176,38 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
 
 
 @mcp.tool()
-def list_projects() -> list[str]:
-    """Return the names of all the projects that exist in Orbit.
+def list_projects(workspace: str | None = None) -> list[str]:
+    """Return the names of the projects that exist in Orbit.
 
-    Each name appears once, sorted alphabetically.
+    - workspace: optional. If given, only the projects of that workspace
+      (use list_workspaces to see them). If not, the projects of every
+      workspace.
 
-    Use it before create_issue to pick the project: pass the name exactly
-    as it appears here. A name that does not match an existing project
-    creates a new project by mistake. If the user's project is not in the
-    list, ask them instead of guessing.
+    Each name appears once, sorted alphabetically. Projects with no issues
+    are included.
+
+    Use it before create_issue, update_issue, update_project or
+    delete_project to pick the project, and pass the name exactly as it
+    appears here. The same project name can exist in several workspaces,
+    and those tools also need the workspace: list one workspace at a time
+    to know where each project lives. If the user's project is not in the
+    list, ask them (or offer create_project) instead of guessing.
 
     Read-only: it does not create, update or delete anything.
     """
-    projects = set()
-    for issue in inbox.get_all_issues(inbox.EXPORT):
-        projects.add(Issue.model_validate(issue).project)
+    # Read from structure.json, not from the issues: a project with no
+    # issues yet has to show up too.
+    if workspace is not None:
+        workspaces = [find_workspace(workspace)]
+    else:
+        workspaces = inbox.get_structure(inbox.STRUCTURE)["workspaces"]
 
-    return sorted(projects, reverse=False)
+    projects = set()
+    for ws in workspaces:
+        for project in ws["projects"]:
+            projects.add(project["name"])
+
+    return sorted(projects)
 
 
 @mcp.tool()
@@ -226,7 +241,8 @@ def create_project(name: str, workspace: str, details: str = "") -> dict[str, An
             for project in w["projects"]:
                 if project["name"].strip().lower() == name.strip().lower():
                     raise ToolError(
-                        f"The project name already exists. Check in {w['projects']} for availability "
+                        f'Workspace "{w["name"]}" already has a project named '
+                        f'"{project["name"]}". Choose another name.'
                     )
             order = {
                 "action": "create_project",

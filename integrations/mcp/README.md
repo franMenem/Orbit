@@ -30,12 +30,12 @@ Replace `<absolute path to integrations/mcp>` with the real path of this folder 
 | --- | --- |
 | `list_issues` | Returns every issue in Orbit. Read-only. |
 | `get_issue(code)` | Returns one issue by code (case-insensitive); errors if it does not exist. Read-only. |
-| `list_projects` | Returns the distinct project names. Read-only. |
+| `list_projects(workspace=None)` | Returns the distinct project names, sorted, read from `structure.json` (so projects with no issues show up). With `workspace` (case/spaces-insensitive) only that workspace's projects; errors if it does not exist. Read-only. |
 | `list_workspaces` | Returns the workspace names, in Orbit's order (from `structure.json`); errors if there are none. Read-only. |
 | `create_issue(issue)` | Leaves an order to create an issue; `workspace` and `project` are required and must exist together (the project has to exist in that workspace). Returns the order with its `id`. |
 | `update_issue(code, changes)` | Leaves an order to change only the fields given; errors if the code is missing or there are no changes. To move it, send `project` AND `workspace`. |
 | `delete_issue(code)` | Leaves an order to delete an issue; errors if the code does not exist. |
-| `create_project(name, workspace, details="")` | Leaves an order to create a project in an existing workspace; errors if the name is empty or the workspace already has it (case-insensitive). |
+| `create_project(name, workspace, details="")` | Leaves an order to create a project in an existing workspace; errors if the name is empty or the workspace already has it (case-insensitive; the error names the workspace and the existing project). |
 | `update_project(project, workspace, name=None, details=None, move_to_workspace=None)` | Renames, changes the description and/or moves a project; errors if there is nothing to change or the final workspace already has that name. |
 | `delete_project(project, workspace)` | Leaves an order to delete a project with all its issues; errors if it does not exist. |
 | `create_workspace(name, details="")` | Leaves an order to create an empty workspace; errors if the name is empty or already used (case-insensitive). |
@@ -78,7 +78,7 @@ They are hermetic and never write to Orbit's real folders:
 | --- | --- |
 | `test_model.py` | the `Issue` model against the fixture export (types, enums, exact values, with and without due date) |
 | `test_list_issues.py` | `list_issues` |
-| `test_list_projects.py` | `list_projects`: more than 10 mixed-case projects, duplicates, plain `sorted(set(...))` |
+| `test_list_projects.py` | `list_projects`: reads `structure.json` (projects without issues), mixed-case names, duplicates across workspaces, plain `sorted`, optional `workspace` filter |
 | `test_get_issue.py` | `get_issue`, including case-insensitivity, prefix (`TST-1` vs `TST-10`) and substring codes |
 | `test_create_issue.py` | `create_issue`: order content, defaults, atomic write, invalid input writes nothing |
 | `test_update_issue.py` | `update_issue`: only sent fields travel, `due_date: null`, exact enum values, error paths |

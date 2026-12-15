@@ -171,7 +171,11 @@ with env:
     # The message helps the model fix the call.
     assert "empty" in str(rejected("  ", "Kleva")).lower()
     assert "Nope" in str(rejected("X", "Nope")), "the error should name the workspace"
-    assert "exists" in str(rejected("Roadmap", "Kleva")).lower()
+    dup = str(rejected("roadmap", "Kleva"))
+    assert dup == 'Workspace "Kleva" already has a project named "Roadmap". Choose another name.', (
+        f"the duplicate error should name the workspace and the existing project: {dup}"
+    )
+    assert "Voice Agents" not in dup, "the duplicate error must not dump the projects list"
 
     # A rejection never alters structure.json (read-only).
     assert json.loads(env.structure.read_text(encoding="utf-8")) == structure
