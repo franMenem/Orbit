@@ -193,6 +193,20 @@ def test_patch_empty_gives_422_and_writes_nothing():
     assert files_in_inbox() == []
 
 
+def test_patch_whitespace_title_gives_422_and_writes_nothing():
+    prepare()
+    for title in ("   ", "\t", "\n "):
+        assert client.patch("/issues/TST-2", json={"title": title}).status_code == 422
+    assert files_in_inbox() == []
+
+
+def test_patch_title_is_stored_stripped():
+    prepare()
+    data = client.patch("/issues/TST-2", json={"title": "  New title \n"}).json()
+    assert data["title"] == "New title"
+    assert read_command(data)["title"] == "New title"
+
+
 # ----------------------------------------------------------------- DELETE
 
 
@@ -254,6 +268,8 @@ if __name__ == "__main__":
         test_patch_partial_code_gives_404_and_writes_nothing()
         test_patch_invalid_gives_422_and_writes_nothing()
         test_patch_empty_gives_422_and_writes_nothing()
+        test_patch_whitespace_title_gives_422_and_writes_nothing()
+        test_patch_title_is_stored_stripped()
         test_delete_writes_a_delete_command()
         test_delete_prefix_code_deletes_the_exact_issue()
         test_delete_unknown_code_gives_404_and_writes_nothing()

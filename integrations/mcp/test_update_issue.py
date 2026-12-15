@@ -259,4 +259,85 @@ with env:
     assert set(order) == {"id", "action", "code", "status"}, sorted(order)
     clear()
     assert env.trap_entries() == []
+
+with env:
+    env.point_mcp(inbox, server)
+    tmp = env.inbox
+    # ------------------------- explicit nulls and whitespace titles
+    def clear2():
+        for f in tmp.glob("*.json"):
+            f.unlink()
+
+    def sdk(changes):
+        return asyncio.run(
+            server.mcp.call_tool("update_issue", {"code": target, "changes": changes})
+        )
+
+    def must_fail(changes, *words):
+        for call in (
+            lambda: sdk(changes),
+            lambda: server.update_issue(target, IssueUpdate(**changes)),
+        ):
+            try:
+                call()
+            except ToolError as error:
+                for w in words:
+                    assert w in str(error), f"{changes}: {w!r} not in {error}"
+            else:
+                raise AssertionError(f"{changes} should have raised ToolError")
+            assert list(tmp.iterdir()) == [], f"{changes}: nothing may be written"
+
+    # null in any field except due_date: error naming the field, nothing written
+    for field in ("title", "status", "priority", "details", "solution", "labels"):
+        must_fail({field: None}, field)
+        must_fail({field: None, "due_date": None}, field)  # a valid null does not rescue it
+        must_fail({field: None, "status": "done"} if field != "status" else {"status": None, "title": "x"}, field)
+    # null project / workspace = "not sent"
+    must_fail({"project": None, "workspace": None}, "No changes")
+    for changes, expected in (
+        ({"title": "x", "project": None, "workspace": None}, {"title": "x"}),
+        ({"project": None, "workspace": None, "due_date": None}, {"due_date": None}),
+        ({"project": "roadmap", "workspace": "kleva", "status": "done"} , None),
+    ):
+        sdk(changes)
+        [order] = orders(tmp)
+        if expected is not None:
+            assert set(order) == {"id", "action", "code", *expected}, sorted(order)
+            for k, v in expected.items():
+                assert order[k] == v
+        else:
+            assert (order["workspace"], order["project"]) == ("Kleva", "Roadmap")
+        clear2()
+    # null for one of the pair + a real value for the other: still the pair rule
+    must_fail({"project": None, "workspace": "Kleva"}, "missing")
+    must_fail({"project": "Roadmap", "workspace": None}, "missing")
+    # a null project/workspace does not skip validation of the other fields
+    must_fail({"project": None, "workspace": None, "title": None}, "title")
+    # due_date null is the only null that travels
+    sdk({"due_date": None})
+    [order] = orders(tmp)
+    assert "due_date" in order and order["due_date"] is None
+    assert set(order) == {"id", "action", "code", "due_date"}
+    clear2()
+
+    # whitespace-only title: rejected; a padded one travels stripped
+    for title in ("   ", "\t", " \n "):
+        for call in (
+            lambda: sdk({"title": title}),
+            lambda: server.update_issue(target, IssueUpdate(title=title)),
+        ):
+            try:
+                call()
+            except ToolError:
+                pass
+            except ValueError:
+                pass  # pydantic ValidationError when building IssueUpdate directly
+            else:
+                raise AssertionError(f"title {title!r} should be rejected")
+        assert list(tmp.iterdir()) == []
+    sdk({"title": "  Padded \n"})
+    [order] = orders(tmp)
+    assert order["title"] == "Padded"
+    clear2()
+
 print("Tool update_issue OK")

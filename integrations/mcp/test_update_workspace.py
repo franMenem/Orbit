@@ -74,6 +74,7 @@ with env:
         "Kleva",
         "personal",
         "Side Projects",
+        "Solo",
         "Empty Space",
     ]
 
@@ -243,4 +244,29 @@ with env:
     rejected("Kleva", details="x")
     assert files(tmp) == [], "with no structure.json nothing can be written"
     assert files(env.trap) == []
+
+with env:
+    env.point_mcp(inbox, server)
+    tmp = env.inbox
+    # ------------------------- loopholes found by the review
+    env.structure.write_text(
+        json.dumps(testkit.fixture_structure()), encoding="utf-8"
+    )
+    clear(tmp)
+    # renaming to a prefix / substring of ANOTHER workspace's name is allowed
+    for new in ("Kle", "Side", "Side Pro", "Space", "pers", "onal", "Empty"):
+        order = server.update_workspace("Solo", name=new)
+        assert (order["workspace"], order["name"]) == ("Solo", new), new
+        assert orders(tmp) == [order]
+        clear(tmp)
+    # details travel exactly as sent
+    for details in ("  padded  ", "\n\nline1\nline2\n", "\t", " "):
+        order = server.update_workspace("Kleva", details=details)
+        assert order["details"] == details, f"details {details!r} changed"
+        assert orders(tmp) == [order]
+        clear(tmp)
+        order = server.update_workspace("Kleva", name="Work", details=details)
+        assert order["details"] == details and order["name"] == "Work"
+        clear(tmp)
+
 print("Tool update_workspace OK")

@@ -71,7 +71,7 @@ with env:
     )
     structure = testkit.fixture_structure()
     names = [w["name"] for w in structure["workspaces"]]
-    assert names == ["Kleva", "personal", "Side Projects", "Empty Space"]
+    assert names == ["Kleva", "personal", "Side Projects", "Solo", "Empty Space"]
 
     # -------------------------------------------------------------- happy path
     with testkit.record_writes() as events:
@@ -193,4 +193,19 @@ with env:
     rejected("  ")
     assert files(tmp) == [], "a blank name is rejected even with no structure.json"
     assert files(env.trap) == []
+
+with env:
+    env.point_mcp(inbox, server)
+    tmp = env.inbox
+    # ------------------------- loopholes found by the review: details
+    env.structure.write_text(
+        json.dumps(testkit.fixture_structure()), encoding="utf-8"
+    )
+    clear(tmp)
+    for details in ("  padded  ", "\n\nline1\nline2\n", "\t", " "):
+        order = server.create_workspace("Detailed", details=details)
+        assert order["details"] == details, f"details {details!r} changed"
+        assert orders(tmp) == [order]
+        clear(tmp)
+
 print("Tool create_workspace OK")

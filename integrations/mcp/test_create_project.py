@@ -212,4 +212,41 @@ with env:
         rejected("Anything", workspace)
         assert files(tmp) == [], "with no structure.json nothing can be written"
     assert files(env.trap) == []
+
+with env:
+    env.point_mcp(inbox, server)
+    tmp = env.inbox
+    # ------------------------- loopholes found by the review: new names, details
+    env.structure.write_text(
+        json.dumps(testkit.fixture_structure()), encoding="utf-8"
+    )
+    clear(tmp)
+    structure = testkit.fixture_structure()
+    # a new name that is a prefix / substring / superstring of an existing one is free
+    for new in ("Voice", "Agents", "ice Ag", "Voice Agents 2", "Alph", "Road", "Q"):
+        order = server.create_project(new, "Kleva")
+        assert (order["name"], order["workspace"]) == (new, "Kleva"), new
+        assert orders(tmp) == [order]
+        clear(tmp)
+    # a duplicate of the LAST project of the largest workspace is rejected
+    largest = max(len(w["projects"]) for w in structure["workspaces"])
+    for w in structure["workspaces"]:
+        if len(w["projects"]) != largest:
+            continue
+        last = w["projects"][-1]["name"]
+        for variant in (last, last.upper(), f"  {last.title()} "):
+            rejected(variant, w["name"])
+            assert files(tmp) == [], f"{variant!r} in {w['name']}: nothing written"
+    # details travel exactly as sent (no strip, no normalisation)
+    for details in ("  padded  ", "\n\nline1\nline2\n", "\t", " "):
+        order = server.create_project("Detailed", "Kleva", details)
+        assert order["details"] == details, f"details {details!r} changed"
+        assert orders(tmp) == [order]
+        clear(tmp)
+    # error texts for an unknown workspace
+    assert str(rejected(" X ", " Nope ")) == (
+        'No workspace named "Nope". Use list_workspaces to see them.'
+    )
+    assert files(tmp) == []
+
 print("Tool create_project OK")

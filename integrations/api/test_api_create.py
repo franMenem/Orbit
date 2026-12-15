@@ -67,7 +67,9 @@ from fastapi.testclient import TestClient
 
 import orbit_api.main
 from orbit_api import inbox
-from orbit_api.models import IssuePriority, IssueStatus
+from pydantic import ValidationError
+
+from orbit_api.models import IssuePriority, IssueStatus, NewIssue
 
 env = testkit.Env()
 client = TestClient(orbit_api.main.app)
@@ -222,6 +224,50 @@ def test_missing_workspace_writes_nothing():
     orbit_api.main.INBOX = new_inbox_dir()
     client.post("/issues", json={"title": "A", "project": "P"})
     assert list(orbit_api.main.INBOX.iterdir()) == []
+
+
+def test_missing_project_gives_422_and_writes_nothing():
+    orbit_api.main.INBOX = new_inbox_dir()
+    response = client.post("/issues", json={"title": "A", "workspace": "W"})
+    assert response.status_code == 422
+    assert "project" in response.text, "the error has to say what is missing"
+    assert list(orbit_api.main.INBOX.iterdir()) == []
+    # NewIssue itself rejects it too (a default like project="" would not)
+    try:
+        NewIssue(title="A", workspace="W")
+    except ValidationError as error:
+        assert "project" in str(error)
+    else:
+        raise AssertionError("NewIssue without project should raise ValidationError")
+
+
+def test_whitespace_only_title_gives_422_and_writes_nothing():
+    orbit_api.main.INBOX = new_inbox_dir()
+    for title in ("   ", "\t", "\n", " \n\t "):
+        response = client.post(
+            "/issues", json={"title": title, "project": "P", "workspace": "W"}
+        )
+        assert response.status_code == 422, f"title {title!r} must be rejected"
+        assert "title" in response.text
+        try:
+            NewIssue(title=title, project="P", workspace="W")
+        except ValidationError:
+            pass
+        else:
+            raise AssertionError(f"NewIssue(title={title!r}) should raise")
+    assert list(orbit_api.main.INBOX.iterdir()) == []
+
+
+def test_title_is_stored_stripped():
+    orbit_api.main.INBOX = new_inbox_dir()
+    data = client.post(
+        "/issues", json={"title": "  Pay  taxes \n", "project": "P", "workspace": "W"}
+    ).json()
+    assert data["title"] == "Pay  taxes", "stripped at the ends, inner spaces kept"
+    on_disk = json.loads(
+        (orbit_api.main.INBOX / f"{data['id']}.json").read_text(encoding="utf-8")
+    )
+    assert on_disk["title"] == "Pay  taxes"
 
 
 def test_order_carries_the_workspace():
@@ -427,6 +473,9 @@ if __name__ == "__main__":
         test_creates_the_folder_if_it_does_not_exist()
         test_invalid_request_writes_nothing()
         test_missing_workspace_writes_nothing()
+        test_missing_project_gives_422_and_writes_nothing()
+        test_whitespace_only_title_gives_422_and_writes_nothing()
+        test_title_is_stored_stripped()
         test_order_carries_the_workspace()
         test_each_issue_is_a_different_file()
         test_every_status_and_priority_is_accepted_and_saved_exactly()

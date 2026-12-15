@@ -12,9 +12,17 @@ It gives the tests three things:
 1. The write guard. Any write whose resolved target is under
    ~/Library/Application Support/Orbit raises RealOrbitWriteError BEFORE
    anything is written. The guard patches pathlib.Path (write_text,
-   write_bytes, open, mkdir, touch, replace, rename, unlink, rmdir), os
-   (open with write flags, mkdir, makedirs, replace, rename, remove, unlink,
-   rmdir) and builtins.open / io.open in write, append, create or update mode.
+   write_bytes, open, mkdir, touch, replace, rename, unlink, rmdir, chmod,
+   lchmod, symlink_to, hardlink_to), os (open with write flags, mkdir,
+   makedirs, replace, rename, remove, unlink, rmdir, link, symlink, truncate,
+   chmod, chown, utime, mkfifo, mknod, ftruncate, fchmod, fchown), builtins.open /
+   io.open in write, append, create or update mode, and io.FileIO in those
+   modes. Every os function that takes dir_fd (or an fd instead of a path) is
+   resolved to the real path first (fcntl F_GETPATH on macOS, /proc or
+   /dev/fd on Linux), so shutil.rmtree, which works through directory file
+   descriptors, cannot empty a protected folder either. An fd whose path
+   cannot be resolved is not under the protected folder (it has no path), so
+   it is let through.
    Both $HOME and the home from the password database are protected, so a
    test run with a fake HOME is still protected from the real folder.
    RealOrbitWriteError derives from BaseException on purpose: a product
@@ -29,12 +37,16 @@ It gives the tests three things:
    same project name in several workspaces, and an empty workspace.
 3. Env: a context manager that writes the fixture export to a temp dir, gives
    a temp inbox and a "trap" dir, lets the tests patch module-level constants,
-   cleans everything up, and finally checks that the real Inbox folder is
-   unchanged and that nothing landed in the trap.
+   cleans everything up, and finally checks that no NEW .json/.tmp entry
+   appeared in the real Inbox folder during the run (Orbit itself may consume
+   old files or create .DS_Store while a test runs: that is not the test's
+   doing) and that nothing landed in the trap.
 """
 
 import builtins
 import copy
+import fcntl
+import _io
 import io
 import json
 import os
@@ -72,6 +84,12 @@ def protect(path):
     PROTECTED.append(_norm(path))
 
 
+def unprotect(path):
+    """Remove a root added with protect() (the self-test does it before it
+    deletes its temp folder, which the guard would otherwise refuse to empty)."""
+    PROTECTED.remove(_norm(path))
+
+
 for _home in _home_dirs():
     protect(os.path.join(_home, "Library", "Application Support", "Orbit"))
 
@@ -80,17 +98,38 @@ REAL_ORBIT_ROOTS = [
 ]
 
 
-def _is_protected(path):
-    target = _norm(path)
+def _norm_entry(path):
+    """Like _norm, but the LAST component is not resolved: removing or
+    replacing a symlink touches the link, not what it points to."""
+    path = os.path.abspath(os.fsdecode(os.fspath(path)))
+    head, tail = os.path.split(path)
+    return os.path.join(os.path.realpath(head), tail).casefold()
+
+
+def _is_protected(path, entry=False):
+    target = _norm_entry(path) if entry else _norm(path)
     return any(target == r or target.startswith(r + os.sep) for r in PROTECTED)
 
 
-def _check(op, *paths):
-    """Log the operation and raise if any of the paths is protected."""
-    paths = [p for p in paths if isinstance(p, (str, bytes, os.PathLike))]
-    EVENTS.append((op, tuple(_norm(p) for p in paths)))
-    for p in paths:
-        if _is_protected(p):
+def _check(op, *paths, entries=()):
+    """Log the operation and raise if any of the paths is protected.
+
+    - paths: files the operation reads through or writes to (symlinks followed).
+    - entries: directory entries the operation creates, removes or replaces
+      (a symlink in that position is the entry itself, not its target).
+    """
+    kinds = {"path": [p for p in paths], "entry": [p for p in entries]}
+    flat = [
+        (p, kind == "entry")
+        for kind, group in kinds.items()
+        for p in group
+        if isinstance(p, (str, bytes, os.PathLike))
+    ]
+    EVENTS.append(
+        (op, tuple((_norm_entry(p) if e else _norm(p)) for p, e in flat))
+    )
+    for p, is_entry in flat:
+        if _is_protected(p, entry=is_entry):
             message = f"test tried to write to the real Orbit folder: {os.fsdecode(os.fspath(p))}"
             VIOLATIONS.append(message)
             if not QUIET:
@@ -102,7 +141,44 @@ def _writes(mode):
     return any(c in mode for c in "wax+")
 
 
+ENTRY_FUNCTIONS = {"mkdir", "makedirs", "remove", "unlink", "rmdir", "mkfifo", "mknod"}
+
+
+def _fd_path(fd):
+    """Path of an open file descriptor, or None if it cannot be resolved."""
+    try:
+        if hasattr(fcntl, "F_GETPATH"):  # macOS
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, b"\0" * 1024)
+            return os.fsdecode(raw.split(b"\0", 1)[0]) or None
+        return os.readlink(f"/proc/self/fd/{fd}")  # Linux
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _target(path, dir_fd=None):
+    """The real path an os call will touch.
+
+    - an int is a file descriptor: its own path;
+    - a relative path with a dir_fd: resolved against that directory.
+    Returns None when it cannot be resolved (the fd has no path).
+    """
+    if isinstance(path, int):
+        return _fd_path(path)
+    if dir_fd is not None and isinstance(path, (str, bytes, os.PathLike)):
+        text = os.fsdecode(os.fspath(path))
+        if not os.path.isabs(text):
+            base = _fd_path(dir_fd)
+            return None if base is None else os.path.join(base, text)
+    return path
+
+
 _O_WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+# Path methods that create / remove / replace the entry itself (a symlink is not followed).
+ENTRY_METHODS = {
+    "mkdir", "unlink", "rmdir", "replace", "rename", "symlink_to", "hardlink_to",
+}
 
 
 def _wrap_path_method(name, op=None):
@@ -110,8 +186,11 @@ def _wrap_path_method(name, op=None):
 
     def wrapper(self, *args, **kwargs):
         # replace / rename: the target is a destination too.
-        extra = args[:1] if name in ("replace", "rename") else ()
-        _check(op or name, self, *extra)
+        extra = args[:1] if name in ("replace", "rename", "hardlink_to") else ()
+        if name in ENTRY_METHODS:
+            _check(op or name, entries=(self, *extra))
+        else:
+            _check(op or name, self, *extra)
         return original(self, *args, **kwargs)
 
     wrapper.__name__ = name
@@ -139,8 +218,13 @@ def _install():
         "rename",
         "unlink",
         "rmdir",
+        "chmod",
+        "lchmod",
+        "symlink_to",
+        "hardlink_to",
     ):
-        _wrap_path_method(name)
+        if hasattr(pathlib.Path, name):
+            _wrap_path_method(name)
 
     original_path_open = pathlib.Path.open
 
@@ -154,32 +238,123 @@ def _install():
     _wrap_open(builtins, "open")
     _wrap_open(io, "open")
 
+    def replace_os(name, wrapper):
+        """Install the wrapper and keep it in os.supports_* like the original
+        (shutil and others pick their implementation from those sets)."""
+        original = getattr(os, name)
+        wrapper.__name__ = name
+        for supported in (
+            os.supports_dir_fd,
+            os.supports_fd,
+            os.supports_follow_symlinks,
+            os.supports_effective_ids,
+        ):
+            if original in supported:
+                supported.add(wrapper)
+        setattr(os, name, wrapper)
+
     original_os_open = os.open
 
     def os_open(path, flags, *args, **kwargs):
         if flags & _O_WRITE:
-            _check("os.open-write", path)
+            _check("os.open-write", _target(path, kwargs.get("dir_fd")))
         return original_os_open(path, flags, *args, **kwargs)
 
-    os.open = os_open
+    replace_os("open", os_open)
 
+    # Two paths, each with its own dir_fd.
     for name in ("replace", "rename"):
-        original = getattr(os, name)
 
-        def two_paths(src, dst, *args, _original=original, _name=name, **kwargs):
-            _check(f"os.{_name}", src, dst)
+        def two_paths(src, dst, *args, _original=getattr(os, name), _name=name, **kwargs):
+            _check(
+                f"os.{_name}",
+                entries=(
+                    _target(src, kwargs.get("src_dir_fd")),
+                    _target(dst, kwargs.get("dst_dir_fd")),
+                ),
+            )
             return _original(src, dst, *args, **kwargs)
 
-        setattr(os, name, two_paths)
+        replace_os(name, two_paths)
 
-    for name in ("mkdir", "makedirs", "remove", "unlink", "rmdir"):
-        original = getattr(os, name)
+    original_link = os.link
 
-        def one_path(path, *args, _original=original, _name=name, **kwargs):
-            _check(f"os.{_name}", path)
+    def os_link(src, dst, *args, **kwargs):
+        _check(
+            "os.link",
+            _target(src, kwargs.get("src_dir_fd")),
+            entries=(_target(dst, kwargs.get("dst_dir_fd")),),
+        )
+        return original_link(src, dst, *args, **kwargs)
+
+    replace_os("link", os_link)
+
+    original_symlink = os.symlink
+
+    def os_symlink(src, dst, *args, **kwargs):
+        # src is only the text of the link; dst is the entry that gets created.
+        _check("os.symlink", entries=(_target(dst, kwargs.get("dir_fd")),))
+        return original_symlink(src, dst, *args, **kwargs)
+
+    replace_os("symlink", os_symlink)
+
+    # Everything else that takes a path (or an fd) as its first argument and
+    # changes the file system.
+    for name in (
+        "mkdir",
+        "makedirs",
+        "remove",
+        "unlink",
+        "rmdir",
+        "truncate",
+        "chmod",
+        "chown",
+        "lchmod",
+        "lchown",
+        "chflags",
+        "lchflags",
+        "utime",
+        "mkfifo",
+        "mknod",
+        "setxattr",
+        "removexattr",
+    ):
+        if not hasattr(os, name):
+            continue
+
+        def one_path(path, *args, _original=getattr(os, name), _name=name, **kwargs):
+            target = _target(path, kwargs.get("dir_fd"))
+            if _name in ENTRY_FUNCTIONS:
+                _check(f"os.{_name}", entries=(target,))
+            else:
+                _check(f"os.{_name}", target)
             return _original(path, *args, **kwargs)
 
-        setattr(os, name, one_path)
+        replace_os(name, one_path)
+
+    for name in ("ftruncate", "fchmod", "fchown"):
+        if not hasattr(os, name):
+            continue
+
+        def one_fd(fd, *args, _original=getattr(os, name), _name=name, **kwargs):
+            _check(f"os.{_name}", _fd_path(fd))
+            return _original(fd, *args, **kwargs)
+
+        replace_os(name, one_fd)
+
+    # io.FileIO opens a file by itself (not through os.open or builtins.open).
+    original_fileio = io.FileIO
+
+    class GuardedFileIO(original_fileio):
+        def __init__(self, file, mode="r", *args, **kwargs):
+            if _writes(mode):
+                _check("FileIO-write", _target(file))
+            super().__init__(file, mode, *args, **kwargs)
+
+    GuardedFileIO.__name__ = "FileIO"
+    GuardedFileIO.__qualname__ = "FileIO"
+    io.FileIO = GuardedFileIO
+    _io.FileIO = GuardedFileIO
 
 
 if not getattr(os, "_orbit_guard_installed", False):
@@ -274,7 +449,8 @@ def _workspace(wid, name, projects):
 #   - project names with mixed case ("Voice Agents", "qa"),
 #   - the SAME project name in two workspaces ("Roadmap" in Kleva, personal and
 #     Side Projects; "QA" / "qa" differ only in case between two workspaces),
-#   - a workspace with no projects ("Empty Space").
+#   - a workspace with no projects ("Empty Space"),
+#   - a workspace with exactly one project and no issues ("Solo" / "Only One").
 FIXTURE_STRUCTURE = {
     "workspaces": [
         _workspace(
@@ -315,6 +491,9 @@ FIXTURE_STRUCTURE = {
                 _project("pr-s4", "Echo", "ECH", 1),
             ],
         ),
+        # EXACTLY ONE project: deleting it without force must still be refused
+        # ("more than one project" is not the rule, "any project" is).
+        _workspace("ws-solo", "Solo", [_project("pr-o1", "Only One", "ONL", 0)]),
         _workspace("ws-empty", "Empty Space", []),
     ]
 }
@@ -342,18 +521,28 @@ for _row in FIXTURE_ISSUES:
 
 
 def _snapshot_real_inbox():
-    """Everything under the real Inbox/ (all entries, not only *.json)."""
+    """Names of everything under the real Inbox/ (None if the folder is missing)."""
     snapshot = {}
     for root in REAL_ORBIT_ROOTS:
         inbox = root / "Inbox"
         if inbox.exists():
-            snapshot[str(inbox)] = sorted(
-                (str(p.relative_to(inbox)), p.stat().st_size, p.stat().st_mtime_ns)
-                for p in inbox.rglob("*")
-            )
+            snapshot[str(inbox)] = {str(p.relative_to(inbox)) for p in inbox.rglob("*")}
         else:
             snapshot[str(inbox)] = None
     return snapshot
+
+
+def _new_real_inbox_orders(before, after):
+    """Entries that appeared in the real Inbox between two snapshots and look like
+    orders (.json / .tmp). Orbit consuming old files, or Finder creating a
+    .DS_Store, is not the test's doing, so neither counts."""
+    added = []
+    for inbox, names in after.items():
+        old = before.get(inbox) or set()
+        for name in sorted((names or set()) - old):
+            if name.endswith((".json", ".tmp")):
+                added.append(f"{inbox}/{name}")
+    return added
 
 
 class Env:
@@ -433,7 +622,6 @@ class Env:
                 f"code wrote to the 'real' constants instead of the injected paths: "
                 f"{trap_entries}"
             )
-        assert real_after == self._real_before, (
-            f"the REAL Orbit inbox changed: before={self._real_before} after={real_after}"
-        )
+        new_orders = _new_real_inbox_orders(self._real_before, real_after)
+        assert not new_orders, f"new entries in the REAL Orbit inbox: {new_orders}"
         return False

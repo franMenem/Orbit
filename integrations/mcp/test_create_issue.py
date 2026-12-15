@@ -310,4 +310,58 @@ with env:
     rejected("Kleva", "Roadmap")
     rejected("personal", "QA")
     assert files(env.trap) == []
+
+with env:
+    env.point_mcp(inbox, server)
+    tmp = env.inbox
+    # ------------------------- loopholes found by the review
+    env.structure.write_text(
+        json.dumps(testkit.fixture_structure()), encoding="utf-8"
+    )
+
+    def err(coro_or_call):
+        try:
+            coro_or_call()
+        except ToolError as error:
+            return str(error)
+        raise AssertionError("should have raised ToolError")
+
+    # consistent error messages, names in quotes
+    assert err(lambda: server.create_issue(NewIssue(title="T", project=" Nope ", workspace="kleva"))) == (
+        'Workspace "Kleva" has no project named "Nope". '
+        "Use list_projects to see them, or create_project to create it."
+    )
+    assert err(lambda: server.create_issue(NewIssue(title="T", project="QA", workspace=" Nowhere "))) == (
+        'No workspace named "Nowhere". Use list_workspaces to see them.'
+    )
+    assert files(tmp) == []
+
+    # whitespace-only title: rejected before any write, directly and through the SDK
+    for title in ("   ", "\t", " \n "):
+        try:
+            NewIssue(title=title, project="QA", workspace="Kleva")
+        except ValueError:  # pydantic.ValidationError is a ValueError
+            pass
+        else:
+            raise AssertionError(f"NewIssue(title={title!r}) should raise")
+        err(
+            lambda: asyncio.run(
+                server.mcp.call_tool(
+                    "create_issue",
+                    {"issue": {"title": title, "project": "QA", "workspace": "Kleva"}},
+                )
+            )
+        )
+        assert files(tmp) == [], f"title {title!r}: nothing may be written"
+    # a padded title is stored stripped
+    asyncio.run(
+        server.mcp.call_tool(
+            "create_issue",
+            {"issue": {"title": "  Padded \n", "project": "QA", "workspace": "Kleva"}},
+        )
+    )
+    (written,) = list(tmp.glob("*.json"))
+    assert json.loads(written.read_text(encoding="utf-8"))["title"] == "Padded"
+    written.unlink()
+
 print("Tool create_issue OK")

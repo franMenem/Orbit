@@ -148,8 +148,11 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
     - code: the issue code, for example "ORB-7". Case-insensitive.
     - changes: only the fields that change (title, project, workspace,
       details, status, priority, due_date, solution, labels). The ones you
-      do not send stay as they are. To remove the due date, send
-      due_date: null.
+      do not send stay as they are: leave them out, do not send null. The
+      only field that accepts null is due_date, to remove the date
+      (due_date: null). A null in any other field (except project and
+      workspace, which count as "not sent") returns an error and updates
+      nothing. The title cannot be empty or only spaces.
 
     To move the issue to another project, send project AND workspace
     together (the same project name can exist in several workspaces); look
@@ -162,15 +165,25 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
     data = changes.model_dump(mode="json", exclude_unset=True)
     if inbox.get_issue(inbox.EXPORT, code) is None:
         raise ToolError(f"{code} does not exist. Use list_issues to see the codes")
+    # A null project/workspace is the same as not sending it.
+    for key in ("project", "workspace"):
+        if key in data and data[key] is None:
+            del data[key]
+    # Only due_date may be null (it clears the date). For any other field a
+    # null would travel to Orbit as "set it to nothing": reject it.
+    for key, value in data.items():
+        if value is None and key != "due_date":
+            raise ToolError(
+                f'"{key}" cannot be null. Leave it out to keep it as it is'
+            )
     if not data:
         raise ToolError("No changes to make. Send at least one field to update")
-    if (changes.project is None) != (changes.workspace is None):
+    if ("project" in data) != ("workspace" in data):
         raise ToolError("Project or workspace are missing")
-
-    elif (changes.workspace is not None) and (changes.project is not None):
-        ws, pjt = find_project(changes.workspace, changes.project)
-        data["workspace"] = ws
-        data["project"] = pjt
+    if "project" in data:
+        data["workspace"], data["project"] = find_project(
+            data["workspace"], data["project"]
+        )
 
     return inbox.update_issue(code, data, inbox.EXPORT, INBOX_DIR)
 
@@ -183,8 +196,9 @@ def list_projects(workspace: str | None = None) -> list[str]:
       (use list_workspaces to see them). If not, the projects of every
       workspace.
 
-    Each name appears once, sorted alphabetically. Projects with no issues
-    are included.
+    Each name appears once, as written in Orbit (case-sensitive: "QA" and
+    "qa" are different names, so both may appear), sorted alphabetically.
+    Projects with no issues are included.
 
     Use it before create_issue, update_issue, update_project or
     delete_project to pick the project, and pass the name exactly as it
@@ -251,7 +265,9 @@ def create_project(name: str, workspace: str, details: str = "") -> dict[str, An
                 "details": details,
             }
             return inbox.write_to_inbox(order, INBOX_DIR)
-    raise ToolError(f"There is no workspace with this {workspace}")
+    raise ToolError(
+        f'No workspace named "{workspace.strip()}". Use list_workspaces to see them.'
+    )
 
 
 @mcp.tool()
@@ -292,8 +308,13 @@ def find_project(workspace: str, project: str) -> tuple[str, str]:
             for pjt in ws["projects"]:
                 if pjt["name"].lower().strip() == project.lower().strip():
                     return ws["name"], pjt["name"]
-            raise ToolError(f"there is no {project} in this the workspace {workspace}")
-    raise ToolError(f"there is no {workspace} with that name")
+            raise ToolError(
+                f'Workspace "{ws["name"]}" has no project named "{project.strip()}". '
+                "Use list_projects to see them, or create_project to create it."
+            )
+    raise ToolError(
+        f'No workspace named "{workspace.strip()}". Use list_workspaces to see them.'
+    )
 
 
 @mcp.tool()
@@ -343,7 +364,9 @@ def update_project(
     - move_to_workspace: name of the workspace to move the project to, with
       all its issues. Send it only to move.
 
-    Send at least one of name, details or move_to_workspace. Renaming does
+    Send at least one of name, details or move_to_workspace (a workspace
+    other than the current one: moving to the same one is "nothing to
+    change"). Renaming does
     not change the codes of existing issues; only new issues use the new
     name's first three letters. Before moving or renaming, confirm with the
     user.
@@ -365,6 +388,8 @@ def update_project(
             raise ToolError("The new name is empty. Ask the user for a name")
     # Moving to the workspace it is already in is not a move.
     moving = final_ws["name"] != ws
+    if name is None and details is None and not moving:
+        raise ToolError("There is nothing to change")
     for pjts in final_ws["projects"]:
         # The project itself is not a duplicate (e.g. only changing details,
         # or only changing the case of its name), unless it is being moved.
@@ -394,7 +419,9 @@ def find_workspace(workspace: str) -> dict[str, Any]:
     for ws in structure["workspaces"]:
         if ws["name"].lower().strip() == workspace.strip().lower():
             return ws
-    raise ToolError(f"There is no such {workspace} use list_workspaces")
+    raise ToolError(
+        f'No workspace named "{workspace.strip()}". Use list_workspaces to see them.'
+    )
 
 
 @mcp.tool()

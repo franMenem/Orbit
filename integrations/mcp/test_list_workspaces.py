@@ -16,7 +16,7 @@ import server
 REAL_INBOX = inbox.INBOX
 env = testkit.Env()
 
-EXPECTED = ["Kleva", "personal", "Side Projects", "Empty Space"]
+EXPECTED = ["Kleva", "personal", "Side Projects", "Solo", "Empty Space"]
 
 
 def files(folder):

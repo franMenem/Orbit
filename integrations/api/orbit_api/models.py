@@ -9,7 +9,7 @@ script) before it is written to Orbit's inbox. The enums mirror Orbit's own
 from datetime import date, datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class IssueStatus(str, Enum):
@@ -34,6 +34,16 @@ class IssuePriority(int, Enum):
     urgent = 4
 
 
+def strip_title(value):
+    """Strip a title and reject it if nothing is left ("   " is not a title)."""
+    if value is None:
+        return value
+    value = value.strip()
+    if not value:
+        raise ValueError("title cannot be empty or only whitespace")
+    return value
+
+
 class NewIssue(BaseModel):
     """Data to create a new issue.
 
@@ -50,6 +60,10 @@ class NewIssue(BaseModel):
     solution: str = ""
     labels: list[str] = []
     workspace: str
+
+    # mode="after": min_length=1 still runs first; this also rejects "   "
+    # and stores the stripped title.
+    title_not_blank = field_validator("title")(strip_title)
 
 
 class Issue(NewIssue):
@@ -76,3 +90,5 @@ class IssueUpdate(BaseModel):
     solution: str | None = None
     labels: list[str] | None = None
     workspace: str | None = None
+
+    title_not_blank = field_validator("title")(strip_title)

@@ -34,6 +34,12 @@ with env:
         "issues are missing or extra, or they come incomplete"
     )
     assert len(result) == len(expected), "duplicates or missing issues"
+    assert [i.code for i in result] == [d["code"] for d in raw_issues], (
+        "list_issues has to keep the order of Orbit's export"
+    )
+    assert [i.code for i in result] != sorted(i.code for i in result), (
+        "the fixture has to tell the export order from a sorted one"
+    )
     assert {i.code: i.workspace for i in result} == {
         d["code"]: d["workspace"] for d in raw_issues
     }, "every issue has to come with its workspace"

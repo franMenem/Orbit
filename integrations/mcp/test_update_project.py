@@ -279,14 +279,11 @@ with env:
     )
     assert order["name"] == "roadmap" and "move_to_workspace" not in order
     clear(tmp)
-    # Documented behaviour: move_to_workspace=<same ws> ALONE is not "nothing to
-    # change" for the code (an argument was given), so it writes an order
-    # with only project and workspace: a harmless no-op for Orbit.
-    order = server.update_project("Roadmap", "Kleva", move_to_workspace="Kleva")
-    assert set(order) == {"action", "project", "workspace", "id"}, (
-        f"same-workspace move alone writes a no-op order; got {sorted(order)}"
-    )
-    clear(tmp)
+    # move_to_workspace=<same ws> ALONE is "nothing to change": no no-op order.
+    for same in ("Kleva", " kleva ", "KLEVA"):
+        error = rejected("Roadmap", "Kleva", move_to_workspace=same)
+        assert "nothing to change" in str(error).lower()
+        assert files(tmp) == [], "a same-workspace move alone writes nothing"
 
     # --------------------------------------------------------- rejections
     # nothing to change
@@ -420,4 +417,35 @@ with env:
         rejected(**kwargs)
         assert files(tmp) == [], "with no structure.json nothing can be written"
     assert files(env.trap) == []
+
+with env:
+    env.point_mcp(inbox, server)
+    tmp = env.inbox
+    # ------------------------- loopholes found by the review
+    env.structure.write_text(
+        json.dumps(testkit.fixture_structure()), encoding="utf-8"
+    )
+    clear(tmp)
+    for details in ("  padded  ", "\n\nline1\nline2\n", "\t", " "):
+        order = server.update_project("Roadmap", "Kleva", details=details)
+        assert order["details"] == details, f"details {details!r} changed"
+        assert orders(tmp) == [order]
+        clear(tmp)
+        order = server.update_project(
+            "Roadmap", "Kleva", details=details, move_to_workspace="Solo"
+        )
+        assert order["details"] == details and order["move_to_workspace"] == "Solo"
+        clear(tmp)
+    # moving to the workspace it is already in, with nothing else: nothing to change
+    for ws, project in (("Kleva", "Roadmap"), ("personal", "Home"), ("Solo", "Only One")):
+        for same in (ws, ws.upper(), f"  {ws.lower()} "):
+            error = rejected(project, ws, move_to_workspace=same)
+            assert "nothing to change" in str(error).lower()
+            assert files(tmp) == []
+    # error text for an unknown destination workspace
+    assert str(rejected("Roadmap", "Kleva", move_to_workspace=" Nowhere ")) == (
+        'No workspace named "Nowhere". Use list_workspaces to see them.'
+    )
+    assert files(tmp) == []
+
 print("Tool update_project OK")

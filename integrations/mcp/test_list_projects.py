@@ -129,6 +129,16 @@ with env:
     )
     assert "read-only" in doc, "the docstring has to say it is read-only"
     assert "workspace" in doc, "the docstring has to explain the workspace filter"
+    assert "as written in orbit" in " ".join(doc.split()) and "case-sensitive" in doc, (
+        "the docstring has to say the names are as written in Orbit (case-sensitive)"
+    )
+    assert "QA" in result and "qa" in result, "'QA' and 'qa' both appear, as written"
+    try:
+        list_projects(" Nope ")
+    except ToolError as error:
+        assert str(error) == 'No workspace named "Nope". Use list_workspaces to see them.'
+    else:
+        raise AssertionError("an unknown workspace has to raise ToolError")
 
     env.structure.unlink()
     assert list_projects() == [], "no structure.json yet -> []"

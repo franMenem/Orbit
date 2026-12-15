@@ -41,7 +41,13 @@ uv run python -m orbit_api.new_issue "Fix login" --project Web --workspace Work 
     --due 2026-12-24 --label bug --label api
 ```
 
-Options: `--project` and `--workspace` (both required), `--details`, `--solution`, `--status`, `--priority`, `--due`, `--label` (repeatable) and `--inbox` (write somewhere other than Orbit's real inbox, used by the tests).
+A whitespace-only title is rejected (exit 1, nothing written) and a padded one is stored stripped. Options: `--project` and `--workspace` (both required), `--details`, `--solution`, `--status`, `--priority`, `--due`, `--label` (repeatable) and `--inbox` (write somewhere other than Orbit's real inbox, used by the tests).
+
+## Known limitation: names are not validated here
+
+The HTTP API (`POST /issues`, `PATCH /issues/{code}`) and the CLI do **not** check `workspace` / `project` against `structure.json`: they only check that the fields are present. Only the MCP tools (`../mcp/server.py`) validate them against Orbit's structure before writing an order. This is known and not fixed yet.
+
+Titles are validated everywhere (`NewIssue` / `IssueUpdate`): not empty and not only whitespace, and stored stripped.
 
 ## Tests
 
@@ -53,11 +59,11 @@ for f in test_*.py; do uv run python "$f"; done
 
 | File | Covers |
 | --- | --- |
-| `test_guard.py` | the write guard itself (against a temporary folder) |
+| `test_guard.py` | the write guard itself (against a temporary folder): `Path`/`os`/`open`/`io.FileIO` writes, links, `chmod`/`truncate`/`utime`/`mkfifo`, `dir_fd` calls and `shutil.rmtree`; plus the Env's real-inbox check |
 | `test_inbox.py` | `save_new_issue`: atomic write (`.tmp` then rename), folder creation, no leftovers; `get_pending_orders` ignores `Failed/` and `.tmp`; exact code lookup; enum values |
-| `test_api_create.py` | `POST /issues`, validation errors, `GET /issues/pendientes` |
+| `test_api_create.py` | `POST /issues`, validation errors (missing `project`/`workspace`, whitespace-only title), `GET /issues/pendientes` |
 | `test_api_read.py` | `GET /issues` and `GET /issues/{code}` against the fixture export (prefix and substring codes give 404) |
 | `test_api_update_delete.py` | `PATCH` and `DELETE` commands, 404/422 paths |
-| `test_new_issue_cli.py` | the CLI, including exit codes, `--inbox` being honoured and its default |
+| `test_new_issue_cli.py` | the CLI, including exit codes (missing `--project`/`--workspace`, bad `--due`/`--priority`, whitespace title), `--inbox` being honoured and its default |
 
 All of them are hermetic: they point `main.INBOX` / `main.EXPORT` at a temp inbox and a fixture export (`TST-n` codes), patch the "real" constants in `orbit_api.inbox` at a trap folder that must stay empty, and run under the write guard from `../testkit/orbit_testkit.py`, which aborts any write under `~/Library/Application Support/Orbit`.

@@ -84,7 +84,8 @@ with env:
         w["name"]: [p["name"] for p in w["projects"]] for w in structure["workspaces"]
     }
     assert projects["Empty Space"] == [] and projects["Side Projects"]
-    assert len(projects) == 4
+    assert len(projects) == 5
+    assert projects["Solo"] == ["Only One"], "Solo has EXACTLY ONE project"
 
     # ------------------------------------------- empty workspace: no force needed
     with testkit.record_writes() as events:
@@ -116,6 +117,16 @@ with env:
     clear(tmp)
     order = server.delete_workspace("Empty Space", force=False)
     assert order["force"] is False
+    clear(tmp)
+
+    # ------------------- workspace with exactly ONE project: force is still needed
+    error = rejected("Solo")
+    assert "Only One" in str(error) and files(tmp) == []
+    error = rejected(" solo ", force=False)
+    assert files(tmp) == []
+    order = server.delete_workspace("solo", force=True)
+    assert order["workspace"] == "Solo" and order["force"] is True
+    assert only_order(tmp) == order
     clear(tmp)
 
     # ----------------------------------- workspace with projects, without force
@@ -211,7 +222,7 @@ with env:
     rejected("  kleva ", force=True)
     # an empty last workspace is protected too
     only_empty = testkit.fixture_structure()
-    only_empty["workspaces"] = only_empty["workspaces"][3:]
+    only_empty["workspaces"] = only_empty["workspaces"][4:]
     env.structure.write_text(json.dumps(only_empty), encoding="utf-8")
     rejected("Empty Space")
     rejected("Empty Space", force=True)
@@ -229,7 +240,7 @@ with env:
     assert files(tmp) == []
     # with two workspaces left, deleting one is allowed again
     two = testkit.fixture_structure()
-    two["workspaces"] = [two["workspaces"][0], two["workspaces"][3]]
+    two["workspaces"] = [two["workspaces"][0], two["workspaces"][4]]
     env.structure.write_text(json.dumps(two), encoding="utf-8")
     order = server.delete_workspace("Empty Space")
     assert order["workspace"] == "Empty Space"

@@ -177,6 +177,68 @@ def test_missing_workspace_makes_argparse_exit_and_writes_nothing():
     assert list(inbox_dir.iterdir()) == []
 
 
+def test_missing_project_with_workspace_present_exits_2_and_writes_nothing():
+    inbox_dir = env.new_dir()
+    try:
+        main(["X", "--workspace", "W", "--inbox", str(inbox_dir)])
+    except SystemExit as error:
+        assert error.code == 2, "argparse exits with code 2 when arguments are missing"
+    else:
+        raise AssertionError("Without --project it should exit")
+    assert list(inbox_dir.iterdir()) == []
+
+
+def test_missing_workspace_with_project_present_exits_2():
+    inbox_dir = env.new_dir()
+    try:
+        main(["X", "--project", "P", "--inbox", str(inbox_dir)])
+    except SystemExit as error:
+        assert error.code == 2
+    else:
+        raise AssertionError("Without --workspace it should exit")
+    assert list(inbox_dir.iterdir()) == []
+
+
+def test_invalid_due_returns_1_and_writes_nothing():
+    inbox_dir = env.new_dir()
+    for bad in ("tomorrow", "2026-13-40", "10/11/2026", ""):
+        code = main(
+            ["X", "--project", "P", "--workspace", "W", "--due", bad]
+            + ["--inbox", str(inbox_dir)]
+        )
+        assert code == 1, f"--due {bad!r} must be rejected"
+    assert list(inbox_dir.iterdir()) == []
+
+
+def test_non_numeric_priority_exits_2_and_writes_nothing():
+    inbox_dir = env.new_dir()
+    for bad in ("high", "1.5", ""):
+        try:
+            main(
+                ["X", "--project", "P", "--workspace", "W", "--priority", bad]
+                + ["--inbox", str(inbox_dir)]
+            )
+        except SystemExit as error:
+            assert error.code == 2, f"--priority {bad!r}: argparse exits with 2"
+        else:
+            raise AssertionError(f"--priority {bad!r} should exit")
+    assert list(inbox_dir.iterdir()) == []
+
+
+def test_whitespace_only_title_returns_1_and_writes_nothing():
+    inbox_dir = env.new_dir()
+    for title in ("   ", "\t", " \n "):
+        code = main([title, "--project", "P", "--workspace", "W"] + ["--inbox", str(inbox_dir)])
+        assert code == 1, f"title {title!r} must be rejected"
+    assert list(inbox_dir.iterdir()) == []
+
+
+def test_title_is_stored_stripped():
+    inbox_dir = env.new_dir()
+    assert main(["  Hi  ", "--project", "P", "--workspace", "W", "--inbox", str(inbox_dir)]) == 0
+    assert read_only_issue(inbox_dir)["title"] == "Hi"
+
+
 def test_inbox_option_is_honoured_not_the_default():
     """With --inbox the order lands THERE and nowhere else (the trap stays empty)."""
     inbox_dir = env.new_dir()
@@ -219,6 +281,12 @@ if __name__ == "__main__":
         test_empty_title_returns_1()
         test_missing_project_makes_argparse_exit()
         test_missing_workspace_makes_argparse_exit_and_writes_nothing()
+        test_missing_project_with_workspace_present_exits_2_and_writes_nothing()
+        test_missing_workspace_with_project_present_exits_2()
+        test_invalid_due_returns_1_and_writes_nothing()
+        test_non_numeric_priority_exits_2_and_writes_nothing()
+        test_whitespace_only_title_returns_1_and_writes_nothing()
+        test_title_is_stored_stripped()
         test_inbox_option_is_honoured_not_the_default()
         test_inbox_default_is_the_inbox_constant()
     print("new_issue.py OK")
