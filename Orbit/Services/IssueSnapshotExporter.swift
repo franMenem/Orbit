@@ -11,6 +11,8 @@ final class IssueSnapshotExporter {
         let code: String
         let title: String
         let project: String
+        /// The project's workspace name ("" if none).
+        let workspace: String
         let details: String
         let solution: String
         let status: String
@@ -21,7 +23,7 @@ final class IssueSnapshotExporter {
         let updatedAt: String
 
         enum CodingKeys: String, CodingKey {
-            case code, title, project, details, solution, status, priority, labels
+            case code, title, project, workspace, details, solution, status, priority, labels
             case dueDate = "due_date"
             case createdAt = "created_at"
             case updatedAt = "updated_at"
@@ -32,6 +34,7 @@ final class IssueSnapshotExporter {
             try c.encode(code, forKey: .code)
             try c.encode(title, forKey: .title)
             try c.encode(project, forKey: .project)
+            try c.encode(workspace, forKey: .workspace)
             try c.encode(details, forKey: .details)
             try c.encode(solution, forKey: .solution)
             try c.encode(status, forKey: .status)
@@ -92,6 +95,7 @@ final class IssueSnapshotExporter {
         Row(code: issue.code,
             title: issue.title,
             project: issue.project?.name ?? "",
+            workspace: issue.project?.workspace?.name ?? "",
             details: issue.details,
             solution: issue.solution,
             status: issue.status.rawValue,

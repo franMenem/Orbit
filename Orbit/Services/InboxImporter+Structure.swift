@@ -8,9 +8,11 @@ import SwiftData
 /// our own changes if the save fails. The order's `"id"` is the order UUID written
 /// by the API: for creates it becomes the new model's id (idempotency).
 ///
-/// Names are unique and compared trimmed + case-insensitive: project names across
-/// ALL workspaces, workspace names among workspaces. If the existing data already
-/// has duplicates, a lookup by that name fails as ambiguous.
+/// Names are compared trimmed + case-insensitive. Workspace names are unique among
+/// workspaces; project names are unique WITHIN a workspace (the same name may exist in
+/// several workspaces). Orders that reference a project take an optional `"workspace"`
+/// key to say which one; without it the name must match exactly one project overall.
+/// If the existing data already has duplicates, a lookup by that name fails as ambiguous.
 extension InboxImporter {
 
     // MARK: - Payloads
@@ -71,18 +73,20 @@ extension InboxImporter {
 
     struct UpdateProjectPayload: Decodable {
         let project: String
+        let workspace: String?
         let name: String?
         let details: String?
         let moveToWorkspace: String?
 
         enum CodingKeys: String, CodingKey {
-            case project, name, details
+            case project, workspace, name, details
             case moveToWorkspace = "move_to_workspace"
         }
     }
 
     struct DeleteProjectPayload: Decodable {
         let project: String
+        let workspace: String?
     }
 
     // MARK: - Lookups
@@ -108,12 +112,23 @@ extension InboxImporter {
         return first
     }
 
-    private func findProject(named name: String, in context: ModelContext) throws -> Project {
+    /// Finds the project `name`. With `workspace`, looks only in that workspace;
+    /// without it, the name must match exactly one project across all workspaces.
+    func findProject(named name: String, workspace workspaceName: String?, in context: ModelContext) throws -> Project {
         let wanted = Self.normalize(name)
         guard !wanted.isEmpty else { throw ImportError.emptyProjectName }
-        let matches = try allProjects(context).filter { Self.normalize($0.name) == wanted }
-        guard let first = matches.first else { throw ImportError.unknownProject(Self.trimmed(name)) }
-        guard matches.count == 1 else { throw ImportError.ambiguousProject(Self.trimmed(name)) }
+        let workspace = try workspaceName.map { try findWorkspace(named: $0, in: context) }
+        let matches = try allProjects(context).filter {
+            Self.normalize($0.name) == wanted
+                && (workspace == nil || $0.workspace?.persistentModelID == workspace?.persistentModelID)
+        }
+        guard let first = matches.first else {
+            throw ImportError.unknownProject(Self.trimmed(name), workspace: workspace?.name)
+        }
+        guard matches.count == 1 else {
+            let names = Array(Set(matches.map { $0.workspace?.name ?? "(none)" })).sorted()
+            throw ImportError.ambiguousProject(Self.trimmed(name), workspaces: names)
+        }
         return first
     }
 
@@ -126,13 +141,13 @@ extension InboxImporter {
         if taken { throw ImportError.duplicateWorkspaceName(name) }
     }
 
-    /// Throws if another project (not `excluding`), in ANY workspace, already uses this name.
-    private func ensureProjectNameFree(_ name: String, excluding: Project? = nil, in context: ModelContext) throws {
+    /// Throws if another project (not `excluding`) in `workspace` already uses this name.
+    private func ensureProjectNameFree(_ name: String, in workspace: Workspace, excluding: Project? = nil) throws {
         let key = Self.normalize(name)
-        let taken = try allProjects(context).contains {
+        let taken = workspace.unwrappedProjects.contains {
             Self.normalize($0.name) == key && $0.persistentModelID != excluding?.persistentModelID
         }
-        if taken { throw ImportError.duplicateProjectName(name) }
+        if taken { throw ImportError.duplicateProjectName(name, workspace: workspace.name) }
     }
 
     /// "" (default accent) or "#RRGGBB" / "RRGGBB" → normalized "#RRGGBB" (uppercase).
@@ -232,7 +247,7 @@ extension InboxImporter {
            try context.fetchCount(FetchDescriptor<Project>(predicate: #Predicate { $0.id == id })) > 0 {
             return .duplicate
         }
-        try ensureProjectNameFree(name, in: context)
+        try ensureProjectNameFree(name, in: workspace)
 
         // Same as SidebarView.addProject(to:), with the given fields.
         let project = Project(name: name)
@@ -255,18 +270,21 @@ extension InboxImporter {
     // MARK: - update_project
 
     func updateProject(_ p: UpdateProjectPayload, in context: ModelContext) throws -> Outcome {
-        let project = try findProject(named: p.project, in: context)
+        let project = try findProject(named: p.project, workspace: p.workspace, in: context)
 
         // Validate everything BEFORE mutating anything.
         guard p.name != nil || p.details != nil || p.moveToWorkspace != nil else { throw ImportError.noChanges }
         let name = try p.name.map { raw -> String in
             let t = Self.trimmed(raw)
             guard !t.isEmpty else { throw ImportError.emptyProjectName }
-            try ensureProjectNameFree(t, excluding: project, in: context)
             return t
         }
         let destination = try p.moveToWorkspace.map { try findWorkspace(named: $0, in: context) }
         let oldWorkspace = project.workspace
+        // The final name must be free in the workspace the project ends up in.
+        if let finalWorkspace = destination ?? oldWorkspace, name != nil || destination != nil {
+            try ensureProjectNameFree(name ?? project.name, in: finalWorkspace, excluding: project)
+        }
         let isMove = destination.map { $0.persistentModelID != oldWorkspace?.persistentModelID } ?? false
 
         // Previous state, to undo only our own changes if the save fails.
@@ -323,7 +341,7 @@ extension InboxImporter {
     /// Same path as `SidebarView.deleteProject`: always cascades to the project's issues
     /// (and their attachments and comments), after releasing the label links.
     func deleteProject(_ p: DeleteProjectPayload, in context: ModelContext) throws -> Outcome {
-        let project = try findProject(named: p.project, in: context)
+        let project = try findProject(named: p.project, workspace: p.workspace, in: context)
         willDeleteProject?(project)
         for issue in project.unwrappedIssues { unlinkAllLabels(of: issue) }
         context.delete(project)

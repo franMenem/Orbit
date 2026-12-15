@@ -96,6 +96,7 @@ struct InboxImporterTests {
     @Test func nullDueDateAndEmptyDetails() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
+        try seedProject(env, name: "General")
         try write("""
         {"title": "No date", "project": "General", "details": "", "status": "backlog", "priority": 0, "due_date": null, "id": "\(UUID().uuidString)"}
         """, in: env.inbox)
@@ -110,22 +111,82 @@ struct InboxImporterTests {
         #expect(issue.priority == IssuePriority.none)
     }
 
-    @Test func unknownProjectIsCreatedInFirstWorkspace() throws {
+    @Test func unknownProjectFailsAndIsNotCreated() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
-        try write(#"{"title": "A", "project": "New Project", "status": "todo", "priority": 1}"#, in: env.inbox)
-        try write(#"{"title": "B", "project": "  new project ", "status": "todo", "priority": 1}"#, in: env.inbox)
+        try write(#"{"title": "A", "project": "New Project", "status": "todo", "priority": 1}"#, named: "a.json", in: env.inbox)
 
         let summary = env.importer.importPending(into: env.context)
 
-        #expect(summary.imported == 2)
-        let projects = try env.context.fetch(FetchDescriptor<Project>())
-        #expect(projects.count == 1)   // the second one matches case-insensitively + trimmed
-        let project = try #require(projects.first)
-        #expect(project.name == "New Project")
-        #expect(project.workspace?.persistentModelID == env.workspace.persistentModelID)
-        #expect(project.unwrappedIssues.count == 2)
-        #expect(Set(project.unwrappedIssues.map(\.code)) == ["NEW-1", "NEW-2"])
+        #expect(summary.imported == 0 && summary.failed == 1)
+        #expect(files(in: env.inbox.appendingPathComponent("Failed")) == ["a.json"])
+        #expect(try env.context.fetchCount(FetchDescriptor<Project>()) == 0)
+        #expect(try issues(env.context).isEmpty)
+        let msg = InboxImporter.ImportError.unknownProject("New Project", workspace: nil).errorDescription
+        #expect(msg?.contains("create_project") == true)
+    }
+
+    @Test func projectsAreMatchedPerWorkspaceWithOptionalWorkspaceKey() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let other = Workspace(name: "Other")
+        other.createdAt = env.workspace.createdAt.addingTimeInterval(1)
+        env.context.insert(other)
+        let inWS = try seedProject(env, name: "Orbit")
+        let inOther = Project(name: "orbit")
+        inOther.workspace = other
+        env.context.insert(inOther)
+        try env.context.save()
+
+        // Without workspace: ambiguous -> Failed/, and the message asks for "workspace".
+        try write(#"{"title": "A", "project": "ORBIT"}"#, named: "a.json", in: env.inbox)
+        // With workspace (trimmed, case-insensitive): lands in the right project.
+        try write(#"{"title": "B", "project": "Orbit", "workspace": " other "}"#, named: "b.json", in: env.inbox)
+        try write(#"{"title": "C", "project": "Orbit", "workspace": "WS"}"#, named: "c.json", in: env.inbox)
+        // Unknown workspace / project not in that workspace.
+        try write(#"{"title": "D", "project": "Orbit", "workspace": "Nope"}"#, named: "d.json", in: env.inbox)
+        try write(#"{"title": "E", "project": "Nada", "workspace": "WS"}"#, named: "e.json", in: env.inbox)
+
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.imported == 2 && summary.failed == 3)
+        #expect(files(in: env.inbox.appendingPathComponent("Failed")) == ["a.json", "d.json", "e.json"])
+        #expect(inOther.unwrappedIssues.map(\.title) == ["B"])
+        #expect(inWS.unwrappedIssues.map(\.title) == ["C"])
+        #expect(try env.context.fetchCount(FetchDescriptor<Project>()) == 2)
+        let msg = InboxImporter.ImportError.ambiguousProject("ORBIT", workspaces: ["Other", "WS"]).errorDescription
+        #expect(msg?.contains("pass \"workspace\"") == true && msg?.contains("\"Other\", \"WS\"") == true)
+    }
+
+    @Test func updateIssueProjectWithWorkspaceKey() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let other = Workspace(name: "Other")
+        env.context.insert(other)
+        let a = try seedProject(env, name: "Orbit")
+        let dupOther = Project(name: "Orbit")
+        dupOther.workspace = other
+        env.context.insert(dupOther)
+        let target = try seedProject(env, name: "Target")
+        let i = try addIssue(env, a)
+        try env.context.save()
+
+        // Ambiguous without workspace -> fails, issue untouched.
+        try write(#"{"action": "update", "code": "\#(i.code)", "project": "Orbit"}"#, named: "1.json", in: env.inbox)
+        // "workspace" without "project" is rejected, not silently ignored.
+        try write(#"{"action": "update", "code": "\#(i.code)", "workspace": "Other"}"#, named: "2.json", in: env.inbox)
+        // Unknown project: fails, no auto-create.
+        try write(#"{"action": "update", "code": "\#(i.code)", "project": "Ghost"}"#, named: "3.json", in: env.inbox)
+        var summary = env.importer.importPending(into: env.context)
+        #expect(summary.failed == 3 && summary.updated == 0)
+        #expect(i.project?.persistentModelID == a.persistentModelID)
+        #expect(try env.context.fetchCount(FetchDescriptor<Project>()) == 3)
+
+        try write(#"{"action": "update", "code": "\#(i.code)", "project": "Orbit", "workspace": "Other"}"#, named: "4.json", in: env.inbox)
+        summary = env.importer.importPending(into: env.context)
+        #expect(summary.updated == 1)
+        #expect(i.project?.persistentModelID == dupOther.persistentModelID)
+        _ = target
     }
 
     @Test func existingProjectMatchesCaseInsensitiveAndTrimmed() throws {
@@ -146,6 +207,7 @@ struct InboxImporterTests {
     @Test func invalidFilesGoToFailedAndOthersStillImport() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
+        try seedProject(env, name: "P")
         try write("this is not json", named: "bad1.json", in: env.inbox)
         try write(#"{"title": "X", "project": "P", "status": "nope", "priority": 1}"#, named: "bad2.json", in: env.inbox)
         try write(#"{"title": "X", "project": "P", "due_date": "2026-13-45"}"#, named: "bad3.json", in: env.inbox)
@@ -185,6 +247,7 @@ struct InboxImporterTests {
     @Test func alreadyImportedIdIsNotDuplicated() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
+        try seedProject(env, name: "P")
         let json = #"{"title": "A", "project": "P", "id": "\#(UUID().uuidString)"}"#
         let f1 = try write(json, named: "a.json", in: env.inbox)
         env.importer.importPending(into: env.context)
@@ -224,6 +287,7 @@ struct InboxImporterTests {
         return url
     }
 
+    @discardableResult
     private func seedProject(_ env: Env, name: String = "Orbit") throws -> Project {
         let project = Project(name: name)
         project.workspace = env.workspace
@@ -281,6 +345,7 @@ struct InboxImporterTests {
     @Test func absentActionIsCreateAndInvalidActionFails() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
+        try seedProject(env, name: "P")
         try write(#"{"title": "No action", "project": "P"}"#, named: "ok.json", in: env.inbox)
         try write(#"{"action": "explode", "title": "X", "project": "P"}"#, named: "bad.json", in: env.inbox)
 
@@ -362,6 +427,7 @@ struct InboxImporterTests {
         defer { try? FileManager.default.removeItem(at: env.inbox) }
         let orbit = try seedProject(env)
         let i = try addIssue(env, orbit)
+        try seedProject(env, name: "Other Project")
 
         try write(#"{"action": "update", "code": "ORB-1", "project": "Other Project"}"#, in: env.inbox)
         env.importer.importPending(into: env.context)
@@ -438,6 +504,7 @@ struct InboxImporterTests {
     @Test func createThenUpdateThenDeleteApplyInOrder() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
+        try seedProject(env, name: "Orbit")
         // Names that would sort in reverse alphabetical order: creation date takes precedence.
         try writeAt(2, #"{"action": "update", "code": "ORB-1", "status": "done", "labels": ["l"]}"#, in: env.inbox)
         try writeAt(1, #"{"action": "create", "title": "Newer", "project": "Orbit"}"#, in: env.inbox)
@@ -466,6 +533,7 @@ struct InboxImporterTests {
             .appendingPathComponent("OrbitExportTests-\(UUID().uuidString)/Export/issues.json")
         defer { try? FileManager.default.removeItem(at: exportURL.deletingLastPathComponent().deletingLastPathComponent()) }
         let exporter = IssueSnapshotExporter(exportURL: exportURL)
+        try seedProject(env, name: "Orbit")
 
         try writeAt(0, #"{"action": "create", "title": "First", "project": "Orbit", "details": "d", "solution": "s", "status": "inProgress", "priority": 3, "due_date": "2026-11-10", "labels": ["bug", "api"]}"#, in: env.inbox)
         try writeAt(1, #"{"action": "create", "title": "Segunda", "project": "Orbit"}"#, in: env.inbox)
@@ -496,7 +564,8 @@ struct InboxImporterTests {
         #expect(first["labels"] as? [String] == ["api", "bug"])
         #expect(first["created_at"] as? String == "2023-11-14T22:13:20Z")
         #expect(first["updated_at"] as? String == "2023-11-14T22:13:20Z")
-        #expect(Set(first.keys) == ["code", "title", "project", "details", "solution", "status", "priority", "due_date", "labels", "created_at", "updated_at"])
+        #expect(first["workspace"] as? String == "WS")
+        #expect(Set(first.keys) == ["code", "title", "project", "workspace", "details", "solution", "status", "priority", "due_date", "labels", "created_at", "updated_at"])
         // absent due_date → explicit null
         #expect(rows[0]["due_date"] is NSNull)
         // no leftover temp files
@@ -552,6 +621,7 @@ struct InboxImporterTests {
         let sync = InboxSync(importer: env.importer,
                              exporter: IssueSnapshotExporter(exportURL: exportURL),
                              exportDebounce: .milliseconds(150), watchDebounce: 0.1)
+        try seedProject(env, name: "Live")
         sync.start(context: env.context)
         defer { sync.stop() }
         #expect(FileManager.default.fileExists(atPath: env.inbox.path))

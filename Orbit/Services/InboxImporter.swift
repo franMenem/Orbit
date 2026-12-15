@@ -50,10 +50,11 @@ final class InboxImporter {
         case invalidAccentHex(String)
         case unknownWorkspace(String)
         case ambiguousWorkspace(String)
-        case unknownProject(String)
-        case ambiguousProject(String)
+        case unknownProject(String, workspace: String?)
+        case ambiguousProject(String, workspaces: [String])
+        case workspaceWithoutProject
         case duplicateWorkspaceName(String)
-        case duplicateProjectName(String)
+        case duplicateProjectName(String, workspace: String)
         case lastWorkspace
         case workspaceNotEmpty(name: String, projects: Int)
         case noChanges
@@ -63,7 +64,7 @@ final class InboxImporter {
             case .emptyTitle:               "empty title"
             case .emptyProjectName:         "empty project"
             case .invalidDueDate(let s):    "invalid due_date: \(s)"
-            case .noWorkspace:              "there is no workspace to create the project in"
+            case .noWorkspace:              "there is no workspace yet, so no project can be resolved (Orbit has not finished its first-launch setup); the order stays in the Inbox and is retried later"
             case .invalidAction(let a):     "invalid action: \(a)"
             case .emptyCode:                "empty code"
             case .unknownCode(let c):       "no issue exists with code \(c)"
@@ -73,10 +74,17 @@ final class InboxImporter {
             case .invalidAccentHex(let h):  "invalid accent_hex: \(h) (expected \"\" or #RRGGBB)"
             case .unknownWorkspace(let n):  "no workspace named \"\(n)\""
             case .ambiguousWorkspace(let n): "more than one workspace is named \"\(n)\""
-            case .unknownProject(let n):    "no project named \"\(n)\""
-            case .ambiguousProject(let n):  "more than one project is named \"\(n)\""
+            case .unknownProject(let n, let w):
+                if let w {
+                    "workspace \"\(w)\" has no project named \"\(n)\" (projects are only created with create_project)"
+                } else {
+                    "no project named \"\(n)\" in any workspace (projects are only created with create_project)"
+                }
+            case .ambiguousProject(let n, let ws):
+                "project name \"\(n)\" exists in more than one workspace (\(ws.map { "\"\($0)\"" }.joined(separator: ", "))); pass \"workspace\" with the workspace name to say which one"
+            case .workspaceWithoutProject: "\"workspace\" only qualifies a \"project\"; pass \"project\" too, or remove \"workspace\""
             case .duplicateWorkspaceName(let n): "a workspace named \"\(n)\" already exists"
-            case .duplicateProjectName(let n):   "a project named \"\(n)\" already exists (project names are unique across all workspaces)"
+            case .duplicateProjectName(let n, let w): "workspace \"\(w)\" already has a project named \"\(n)\" (project names are unique within a workspace, not across workspaces)"
             case .lastWorkspace:            "cannot delete the last workspace"
             case .workspaceNotEmpty(let n, let c): "workspace \"\(n)\" still has \(c) project(s); pass \"force\": true to delete it together with its projects and issues"
             case .noChanges:                "the update has no changes (no field to update)"
@@ -100,6 +108,7 @@ final class InboxImporter {
         let id: UUID?
         let title: String
         let project: String
+        let workspace: String?
         let details: String
         let solution: String
         let status: IssueStatus
@@ -108,7 +117,7 @@ final class InboxImporter {
         let labels: [String]
 
         enum CodingKeys: String, CodingKey {
-            case id, title, project, details, solution, status, priority, labels
+            case id, title, project, workspace, details, solution, status, priority, labels
             case dueDate = "due_date"
         }
 
@@ -117,6 +126,7 @@ final class InboxImporter {
             id = try c.decodeIfPresent(UUID.self, forKey: .id)
             title = try c.decode(String.self, forKey: .title)
             project = try c.decode(String.self, forKey: .project)
+            workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
             details = try c.decodeIfPresent(String.self, forKey: .details) ?? ""
             solution = try c.decodeIfPresent(String.self, forKey: .solution) ?? ""
             status = try c.decodeIfPresent(IssueStatus.self, forKey: .status) ?? .backlog
@@ -141,9 +151,11 @@ final class InboxImporter {
         let dueDate: DueDate
         let labels: [String]?
         let project: String?
+        /// Qualifies `project` (the target project's workspace); only valid with `project`.
+        let workspace: String?
 
         enum CodingKeys: String, CodingKey {
-            case code, title, details, solution, status, priority, labels, project
+            case code, title, details, solution, status, priority, labels, project, workspace
             case dueDate = "due_date"
         }
 
@@ -157,6 +169,7 @@ final class InboxImporter {
             priority = try c.decodeIfPresent(IssuePriority.self, forKey: .priority)
             labels = try c.decodeIfPresent([String].self, forKey: .labels)
             project = try c.decodeIfPresent(String.self, forKey: .project)
+            workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
             if c.contains(.dueDate) {
                 dueDate = try c.decodeNil(forKey: .dueDate) ? .clear : .set(try c.decode(String.self, forKey: .dueDate))
             } else {
@@ -331,7 +344,7 @@ final class InboxImporter {
             if existing > 0 { return .duplicate }
         }
 
-        let (project, createdProject) = try resolveProject(named: projectName, in: context)
+        let project = try resolveProject(named: projectName, workspace: payload.workspace, in: context)
 
         // Same path as NewIssueSheet.create().
         let issue = Issue(title: title)
@@ -361,7 +374,6 @@ final class InboxImporter {
             unlinkAllLabels(of: issue)
             context.delete(issue)
             createdLabels.forEach { context.delete($0) }
-            if createdProject { context.delete(project) }
             throw error
         }
         return .imported
@@ -383,6 +395,7 @@ final class InboxImporter {
             guard !t.isEmpty else { throw ImportError.emptyProjectName }
             return t
         }
+        if p.workspace != nil, projectName == nil { throw ImportError.workspaceWithoutProject }
         var newDueDate: Date??   // nil = unchanged; .some(nil) = clear
         switch p.dueDate {
         case .unchanged:      newDueDate = nil
@@ -394,15 +407,12 @@ final class InboxImporter {
         let old = (title: issue.title, details: issue.details, solution: issue.solution,
                    status: issue.status, priority: issue.priority, dueDate: issue.dueDate,
                    updatedAt: issue.updatedAt, project: issue.project, labels: issue.labels ?? [])
-        var createdProject: Project?
         var createdLabels: [Orbit.Label] = []
 
         do {
             var targetProject = issue.project
             if let projectName {
-                let (project, created) = try resolveProject(named: projectName, in: context)
-                if created { createdProject = project }
-                targetProject = project
+                targetProject = try resolveProject(named: projectName, workspace: p.workspace, in: context)
             }
             let movedProject = targetProject.map { $0.persistentModelID } != issue.project.map { $0.persistentModelID }
             let workspaceChanged = movedProject
@@ -459,7 +469,6 @@ final class InboxImporter {
             unlinkAllLabels(of: issue)
             link(old.labels, to: issue)
             createdLabels.forEach { context.delete($0) }
-            if let createdProject { context.delete(createdProject) }
             throw error
         }
         return .updated
@@ -538,25 +547,12 @@ final class InboxImporter {
         issue.labels = []
     }
 
-    /// Looks up a project by name (trim + case-insensitive, across all
-    /// workspaces; the oldest wins). If it doesn't exist, creates it just like
-    /// `SidebarView.addProject(to:)`, in the first workspace (by createdAt).
-    private func resolveProject(named name: String, in context: ModelContext) throws -> (Project, created: Bool) {
-        let projects = try context.fetch(FetchDescriptor<Project>(sortBy: [SortDescriptor(\.createdAt)]))
-        let wanted = Self.normalize(name)
-        if let match = projects.first(where: { Self.normalize($0.name) == wanted }) {
-            return (match, false)
-        }
-
-        let workspaces = try context.fetch(FetchDescriptor<Workspace>(sortBy: [SortDescriptor(\.createdAt)]))
-        guard let workspace = workspaces.first else { throw ImportError.noWorkspace }
-
-        let project = Project(name: name)
-        project.workspace = workspace
-        if workspace.projects == nil { workspace.projects = [] }
-        workspace.projects?.append(project)
-        context.insert(project)
-        return (project, true)
+    /// Project lookup for the issue orders (see `findProject(named:workspace:in:)`).
+    /// Never creates a project: those come only from `create_project` or the UI.
+    /// With no workspace at all (first launch, before the seed) the order is deferred.
+    private func resolveProject(named name: String, workspace: String?, in context: ModelContext) throws -> Project {
+        guard !(try context.fetch(FetchDescriptor<Workspace>()).live.isEmpty) else { throw ImportError.noWorkspace }
+        return try findProject(named: name, workspace: workspace, in: context)
     }
 
     static func normalize(_ s: String) -> String {

@@ -175,36 +175,83 @@ struct StructureOrdersTests {
         #expect(try projects(env).count == 1)
     }
 
-    @Test func projectNamesAreUniqueAcrossWorkspaces() throws {
+    @Test func projectNamesAreUniquePerWorkspaceOnly() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
         try addProject("Alpha", to: env.ws, env)
         let beta = try addProject("Beta", to: env.other, env)
+        let betaWS = try addProject("Beta2", to: env.ws, env)
 
-        // create in ANOTHER workspace with a different case
-        #expect(try run(#"{"action":"create_project","name":" ALPHA","workspace":"Other","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
-        // rename onto an existing name of another workspace
-        #expect(try run(#"{"action":"update_project","project":"Beta","name":"alpha","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
-        #expect(beta.name == "Beta")
-        #expect(try projects(env).count == 2)
+        // Same name in ANOTHER workspace is fine (create), even with a different case.
+        #expect(try run(#"{"action":"create_project","name":" ALPHA","workspace":"Other","id":"\#(UUID().uuidString)"}"#, env).imported == 1)
+        // Duplicate inside the same workspace is rejected, case-insensitive and trimmed.
+        #expect(try run(#"{"action":"create_project","name":" alpha ","workspace":"WS","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
+        // Rename onto a name used in the SAME workspace: rejected.
+        #expect(try run(#"{"action":"update_project","project":"Beta2","name":"alpha","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
+        #expect(betaWS.name == "Beta2")
+        // Rename onto a name used only in ANOTHER workspace: fine.
+        #expect(try run(#"{"action":"update_project","project":"Beta2","name":"Beta","id":"\#(UUID().uuidString)"}"#, env).updated == 1)
+        #expect(betaWS.name == "Beta" && beta.name == "Beta")
+        #expect(try projects(env).count == 4)
 
         // unknown workspace / project, empty workspace
         #expect(try run(#"{"action":"create_project","name":"Z","workspace":"Nope","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
         #expect(try run(#"{"action":"create_project","name":"Z","workspace":" ","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
         #expect(try run(#"{"action":"update_project","project":"Nope","name":"Z","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
-        // no-op update
-        #expect(try run(#"{"action":"update_project","project":"Beta","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
+        // no-op update ("Alpha" exists in both workspaces, so qualify it)
+        #expect(try run(#"{"action":"update_project","project":"Alpha","workspace":"WS","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
         #expect(failed(env).count == 6)
     }
 
-    @Test func ambiguousNamesInExistingDataFailLookups() throws {
+    @Test func moveIntoWorkspaceThatAlreadyHasTheNameIsRejected() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
-        try addProject("Dup", to: env.ws, env)
-        try addProject("dup", to: env.other, env)   // already-duplicated legacy data
+        let a = try addProject("Alpha", to: env.ws, env)
+        try addProject("alpha", to: env.other, env)
+
+        // "Alpha" is ambiguous without workspace; with it, the move hits the duplicate in Other.
+        #expect(try run(#"{"action":"update_project","project":"Alpha","workspace":"WS","move_to_workspace":"Other","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
+        #expect(a.workspace?.persistentModelID == env.ws.persistentModelID)
+        // Move + rename in one order: the NEW name is what must be free in the destination.
+        #expect(try run(#"{"action":"update_project","project":"Alpha","workspace":"WS","name":"Alpha Two","move_to_workspace":"Other","id":"\#(UUID().uuidString)"}"#, env).updated == 1)
+        #expect(a.name == "Alpha Two" && a.workspace?.persistentModelID == env.other.persistentModelID)
+        #expect(failed(env).count == 1)
+        let msg = InboxImporter.ImportError.duplicateProjectName("alpha", workspace: "Other").errorDescription
+        #expect(msg?.contains("workspace \"Other\" already has a project named \"alpha\"") == true)
+    }
+
+    @Test func ambiguousProjectLookupsNeedTheWorkspaceKey() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let inWS = try addProject("Dup", to: env.ws, env)
+        let inOther = try addProject("dup", to: env.other, env)   // legit now: different workspaces
+        // Without workspace: ambiguous.
         #expect(try run(#"{"action":"update_project","project":"DUP","details":"x","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
         #expect(try run(#"{"action":"delete_project","project":"dup","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
-        #expect(try projects(env).count == 2)
+        #expect(try projects(env).count == 2 && inWS.details == "" && inOther.details == "")
+        // Unknown workspace, and a project that is not in that workspace.
+        #expect(try run(#"{"action":"delete_project","project":"dup","workspace":"Nope","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
+        #expect(try run(#"{"action":"delete_project","project":"Other Thing","workspace":"WS","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
+        // With workspace: works, and only touches that one.
+        #expect(try run(#"{"action":"update_project","project":"DUP","workspace":" other ","details":"x","id":"\#(UUID().uuidString)"}"#, env).updated == 1)
+        #expect(inOther.details == "x" && inWS.details == "")
+        #expect(try run(#"{"action":"delete_project","project":"dup","workspace":"WS","id":"\#(UUID().uuidString)"}"#, env).deleted == 1)
+        #expect(try projects(env).map(\.name) == ["dup"])
+        // Now it is unique again: no workspace needed.
+        #expect(try run(#"{"action":"delete_project","project":"Dup","id":"\#(UUID().uuidString)"}"#, env).deleted == 1)
+        #expect(try projects(env).isEmpty)
+    }
+
+    @Test func ambiguousWorkspaceNameFailsProjectLookup() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let twin = Workspace(name: "ws")   // legacy duplicate workspace name
+        twin.createdAt = env.ws.createdAt.addingTimeInterval(2)
+        env.context.insert(twin)
+        try env.context.save()
+        try addProject("P", to: env.ws, env)
+        #expect(try run(#"{"action":"delete_project","project":"P","workspace":"WS","id":"\#(UUID().uuidString)"}"#, env).failed == 1)
+        #expect(try projects(env).count == 1)
     }
 
     @Test func updateProjectRenamesAndKeepsOldCodes() throws {
@@ -322,7 +369,7 @@ struct StructureOrdersTests {
         #expect(E.lastWorkspace.errorDescription == "cannot delete the last workspace")
         #expect(E.unknownWorkspace("A").errorDescription == "no workspace named \"A\"")
         #expect(E.workspaceNotEmpty(name: "A", projects: 2).errorDescription?.contains("force") == true)
-        #expect(E.duplicateProjectName("P").errorDescription?.contains("already exists") == true)
+        #expect(E.duplicateProjectName("P", workspace: "W").errorDescription == "workspace \"W\" already has a project named \"P\" (project names are unique within a workspace, not across workspaces)")
     }
 
     // MARK: - structure.json
