@@ -20,10 +20,12 @@ It gives the tests three things:
    RealOrbitWriteError derives from BaseException on purpose: a product
    `except Exception` cannot swallow it. Every violation is also recorded and
    re-checked when the Env exits.
-2. The fixture export (FIXTURE_ISSUES): codes that do not exist in Orbit's real
-   naming (TST-n), all statuses and priorities, with and without due date,
-   a code that is a prefix of another (TST-1 / TST-10), and more than 10
-   distinct mixed-case project names with duplicates.
+2. The fixture data. FIXTURE_ISSUES (the export): codes that do not exist in
+   Orbit's real naming (TST-n), all statuses and priorities, with and without
+   due date, a code that is a prefix of another (TST-1 / TST-10), and more than
+   10 distinct mixed-case project names with duplicates. FIXTURE_STRUCTURE
+   (structure.json): mixed-case workspaces and projects, the same project name
+   in several workspaces, and an empty workspace.
 3. Env: a context manager that writes the fixture export to a temp dir, gives
    a temp inbox and a "trap" dir, lets the tests patch module-level constants,
    cleans everything up, and finally checks that the real Inbox folder is
@@ -127,8 +129,16 @@ def _wrap_open(owner, name):
 
 
 def _install():
-    for name in ("write_text", "write_bytes", "mkdir", "touch", "replace", "rename",
-                 "unlink", "rmdir"):
+    for name in (
+        "write_text",
+        "write_bytes",
+        "mkdir",
+        "touch",
+        "replace",
+        "rename",
+        "unlink",
+        "rmdir",
+    ):
         _wrap_path_method(name)
 
     original_path_open = pathlib.Path.open
@@ -233,6 +243,72 @@ def fixture_issues():
     return copy.deepcopy(FIXTURE_ISSUES)
 
 
+def _project(pid, name, prefix, issue_count=0):
+    return {
+        "id": pid,
+        "name": name,
+        "details": f"details of {name}",
+        "created_at": "2026-11-06T09:00:00Z",
+        "issue_count": issue_count,
+        "code_prefix": prefix,
+    }
+
+
+def _workspace(wid, name, projects):
+    return {
+        "id": wid,
+        "name": name,
+        "details": f"details of {name}",
+        "accent_hex": "#3366FF",
+        "created_at": "2026-11-06T09:00:00Z",
+        "projects": projects,
+    }
+
+
+# Shape of Orbit's structure.json. On purpose:
+#   - workspace names with mixed case and an inner space ("Side Projects"),
+#   - project names with mixed case ("Voice Agents", "qa"),
+#   - the SAME project name in two workspaces ("Roadmap" in Kleva, personal and
+#     Side Projects; "QA" / "qa" differ only in case between two workspaces),
+#   - a workspace with no projects ("Empty Space").
+FIXTURE_STRUCTURE = {
+    "workspaces": [
+        _workspace(
+            "ws-kleva",
+            "Kleva",
+            [
+                _project("pr-k1", "Voice Agents", "VOI", 3),
+                _project("pr-k2", "QA", "QA", 5),
+                _project("pr-k3", "Roadmap", "ROA", 1),
+            ],
+        ),
+        _workspace(
+            "ws-personal",
+            "personal",
+            [
+                _project("pr-p1", "Home", "HOM", 2),
+                _project("pr-p2", "qa", "QAP", 0),
+                _project("pr-p3", "Roadmap", "ROP", 4),
+            ],
+        ),
+        _workspace(
+            "ws-side",
+            "Side Projects",
+            [
+                _project("pr-s1", "Orbit", "ORB", 30),
+                _project("pr-s2", "Roadmap", "ROS", 0),
+            ],
+        ),
+        _workspace("ws-empty", "Empty Space", []),
+    ]
+}
+
+
+def fixture_structure():
+    """A fresh deep copy, so a test can never alter the shared fixture."""
+    return copy.deepcopy(FIXTURE_STRUCTURE)
+
+
 # ------------------------------------------------------------------- the Env
 
 
@@ -256,6 +332,8 @@ class Env:
 
     Attributes (all temporary, deleted on exit):
       export   Path of a temp issues.json holding FIXTURE_ISSUES
+      structure Path of a temp structure.json holding FIXTURE_STRUCTURE
+               (a test can .unlink() it to simulate "Orbit has not written it")
       inbox    Path of an empty temp inbox folder
       trap     Path of an empty folder that must stay empty: the "real"
                constants (inbox.INBOX ...) are pointed at it, so code that
@@ -270,6 +348,8 @@ class Env:
         self.export = self.root / "Export" / "issues.json"
         self.export.parent.mkdir()
         self.export.write_text(json.dumps(FIXTURE_ISSUES), encoding="utf-8")
+        self.structure = self.export.parent / "structure.json"
+        self.structure.write_text(json.dumps(FIXTURE_STRUCTURE), encoding="utf-8")
         self.inbox = self.root / "Inbox"
         self.inbox.mkdir()
         self.trap = self.root / "trap"
@@ -294,10 +374,14 @@ class Env:
         """Point the MCP server at the fixture export and the temp inbox.
 
         inbox.EXPORT -> fixture export      (what the tools read)
+        inbox.STRUCTURE -> fixture structure.json (workspaces and projects)
         server.INBOX_DIR -> temp inbox      (where the tools write)
         inbox.INBOX -> trap                 (the "real" constant: must stay empty)
         """
         self.patch(inbox_module, "EXPORT", self.export)
+        # STRUCTURE is computed from the real EXPORT at import time, so
+        # patching EXPORT alone would leave it pointing at the real file.
+        self.patch(inbox_module, "STRUCTURE", self.structure)
         self.patch(inbox_module, "INBOX", self.trap)
         self.patch(server_module, "INBOX_DIR", self.inbox)
 
@@ -311,7 +395,7 @@ class Env:
         self._tmp.cleanup()
         # These checks run even when a test assert failed earlier.
         real_after = _snapshot_real_inbox()
-        new_violations = VIOLATIONS[self._violations_before:]
+        new_violations = VIOLATIONS[self._violations_before :]
         # A violation can surface as an unrelated error (e.g. a cancelled
         # request inside the test client): always report the real reason.
         assert not new_violations, f"write guard fired: {new_violations}"
