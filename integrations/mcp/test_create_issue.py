@@ -31,6 +31,9 @@ tool = next(
     (t for t in asyncio.run(server.mcp.list_tools()) if t.name == "create_issue"), None
 )
 assert tool is not None, "the @mcp.tool() is missing on create_issue"
+assert "workspace" in tool.input_schema["$defs"]["NewIssue"]["required"], (
+    "workspace has to be required in the schema Claude sees"
+)
 assert set(tool.input_schema["properties"]) == {"issue"}, (
     "Claude should only see the 'issue' parameter: no folders or paths"
 )
@@ -42,7 +45,7 @@ with env:
     env.point_mcp(inbox, server)
     tmp = env.inbox
 
-    test_issue = NewIssue(title="Test create", project="Tests")
+    test_issue = NewIssue(title="Test create", project="QA", workspace="Kleva")
     server.create_issue(test_issue)
     assert not files(env.trap), (
         "the tool wrote to inbox.INBOX: it has to use INBOX_DIR (otherwise the tests write to the real inbox)"
@@ -50,7 +53,7 @@ with env:
     for f in tmp.glob("*.json"):
         f.unlink()  # clean up so the rest of the test starts from zero
 
-    new = NewIssue(title="Test create", project="Tests", priority=3, labels=["test"])
+    new = NewIssue(title="Test create", project="QA", workspace="Kleva", priority=3, labels=["test"])
     with testkit.record_writes() as events:
         result = server.create_issue(new)
 
@@ -62,8 +65,9 @@ with env:
     order = json.loads(written[0].read_text(encoding="utf-8"))
 
     assert order["id"] == written[0].stem, "the file has to be named <id>.json"
-    assert order["title"] == "Test create" and order["project"] == "Tests"
+    assert order["title"] == "Test create" and order["project"] == "QA"
     assert order["priority"] == 3 and order["labels"] == ["test"]
+    assert order["workspace"] == "Kleva", "the workspace has to travel in the order"
     assert order["status"] == "backlog", (
         "NewIssue's defaults have to travel in the order"
     )
@@ -78,11 +82,15 @@ with env:
         "the order has to be written as .tmp and renamed to .json"
     )
     assert not [
-        1 for op, paths in events
+        1
+        for op, paths in events
         if paths and paths[0] == final and "replace" not in op and "rename" not in op
     ], "the .json was written directly, not through a .tmp"
 
-    server.create_issue(NewIssue(title="Another", project="Tests"))
+    other = server.create_issue(
+        NewIssue(title="Another", project="Orbit", workspace="Side Projects")
+    )
+    assert other["workspace"] == "Side Projects", "the given workspace, not a default"
     assert len(list(tmp.glob("*.json"))) == 2, "every call is a new order"
 
     # Every status and priority travels with its exact value.
@@ -91,7 +99,7 @@ with env:
     for status in IssueStatus:
         for priority in IssuePriority:
             server.create_issue(
-                NewIssue(title="T", project="P", status=status, priority=priority)
+                NewIssue(title="T", project="QA", workspace="Kleva", status=status, priority=priority)
             )
     seen = {
         (o["status"], o["priority"])
@@ -104,13 +112,15 @@ with env:
     # Invalid input, exactly as Claude sends it (JSON through the SDK): it has
     # to fail and write nothing.
     invalid = {
-        "empty title": {"title": "", "project": "P"},
-        "missing title": {"project": "P"},
-        "priority 9": {"title": "T", "project": "P", "priority": 9},
-        "bad status": {"title": "T", "project": "P", "status": "super-urgent"},
-        "canceled spelling": {"title": "T", "project": "P", "status": "canceled"},
-        "bad date": {"title": "T", "project": "P", "due_date": "tomorrow"},
-        "labels as text": {"title": "T", "project": "P", "labels": "bug"},
+        "empty title": {"title": "", "project": "QA", "workspace": "Kleva"},
+        "missing title": {"project": "QA", "workspace": "Kleva"},
+        "missing workspace": {"title": "T", "project": "QA"},
+        "null workspace": {"title": "T", "project": "QA", "workspace": None},
+        "priority 9": {"title": "T", "project": "QA", "workspace": "Kleva", "priority": 9},
+        "bad status": {"title": "T", "project": "QA", "workspace": "Kleva", "status": "super-urgent"},
+        "canceled spelling": {"title": "T", "project": "QA", "workspace": "Kleva", "status": "canceled"},
+        "bad date": {"title": "T", "project": "QA", "workspace": "Kleva", "due_date": "tomorrow"},
+        "labels as text": {"title": "T", "project": "QA", "workspace": "Kleva", "labels": "bug"},
     }
     for name, issue in invalid.items():
         try:
@@ -118,14 +128,133 @@ with env:
         except ToolError:
             pass
         else:
-            raise AssertionError(f"create_issue with {name} should have raised ToolError")
+            raise AssertionError(
+                f"create_issue with {name} should have raised ToolError"
+            )
         assert files(tmp) == [], f"{name}: on invalid input it must not write anything"
     assert files(env.trap) == []
 
     # The valid call through call_tool does work (so the failures above are
     # about the input, not about the plumbing).
     asyncio.run(
-        server.mcp.call_tool("create_issue", {"issue": {"title": "Via SDK", "project": "P"}})
+        server.mcp.call_tool(
+            "create_issue", {"issue": {"title": "Via SDK", "project": "QA", "workspace": "Kleva"}}
+        )
     )
     assert len(files(tmp)) == 1
+
+    # ------------------- workspace and project are validated against structure.json
+    def read_orders():
+        return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(tmp.glob("*.json"))]
+
+    def clear():
+        for f in tmp.glob("*.json"):
+            f.unlink()
+
+    def via_sdk(workspace, project):
+        return asyncio.run(
+            server.mcp.call_tool(
+                "create_issue",
+                {"issue": {"title": "V", "project": project, "workspace": workspace}},
+            )
+        )
+
+    def rejected(workspace, project, *words):
+        try:
+            via_sdk(workspace, project)
+        except ToolError as err:
+            message = str(err)
+        else:
+            raise AssertionError(f"({workspace!r}, {project!r}) should have raised ToolError")
+        assert files(tmp) == [], f"({workspace!r}, {project!r}): nothing may be written"
+        for word in words:
+            assert word in message, f"the error should mention {word!r}: {message!r}"
+
+    clear()
+    structure = testkit.fixture_structure()
+    assert inbox.STRUCTURE == env.structure, "the test must read the fixture structure"
+
+    # Exact Orbit names are written, whatever case/spaces the caller used.
+    for ws_in, pj_in, ws_out, pj_out in [
+        (" kleva ", "roadmap", "Kleva", "Roadmap"),
+        ("KLEVA", "  VOICE AGENTS", "Kleva", "Voice Agents"),
+        ("PERSONAL", "Qa", "personal", "qa"),
+        ("\tside projects\n", " ORBIT ", "Side Projects", "Orbit"),
+        ("kleva", "BETA", "Kleva", "beta"),
+        ("Personal", "beta", "personal", "Beta"),
+    ]:
+        server.create_issue(NewIssue(title="Case", project=pj_in, workspace=ws_in))
+        (order,) = read_orders()
+        assert (order["workspace"], order["project"]) == (ws_out, pj_out), (
+            f"({ws_in!r}, {pj_in!r}) should be written as ({ws_out!r}, {pj_out!r}), "
+            f"got ({order['workspace']!r}, {order['project']!r})"
+        )
+        clear()
+
+    # Every (workspace, project) of the structure resolves to itself.
+    for w in structure["workspaces"]:
+        for p in w["projects"]:
+            server.create_issue(NewIssue(title="All", project=p["name"].upper(), workspace=w["name"].lower()))
+            (order,) = read_orders()
+            assert (order["workspace"], order["project"]) == (w["name"], p["name"])
+            clear()
+
+    # The same project name resolves inside the workspace that was asked for.
+    server.create_issue(NewIssue(title="R1", project="roadmap", workspace="personal"))
+    server.create_issue(NewIssue(title="R2", project="roadmap", workspace="kleva"))
+    server.create_issue(NewIssue(title="R3", project="ROADMAP", workspace="side projects"))
+    by_title = {o["title"]: (o["workspace"], o["project"]) for o in read_orders()}
+    assert by_title == {
+        "R1": ("personal", "Roadmap"),
+        "R2": ("Kleva", "Roadmap"),
+        "R3": ("Side Projects", "Roadmap"),
+    }, by_title
+    clear()
+
+    # The result the tool returns carries the exact names too.
+    result = server.create_issue(NewIssue(title="Ret", project="roadmap", workspace=" kleva "))
+    assert (result["workspace"], result["project"]) == ("Kleva", "Roadmap")
+    clear()
+
+    # Rejections: nothing written, and the message names what was asked.
+    rejected("Nowhere", "QA", "Nowhere")
+    rejected("", "QA")
+    rejected("   ", "QA")
+    rejected("Kleva", "Orbit", "Orbit", "Kleva")  # Orbit only exists in Side Projects
+    rejected("personal", "Voice Agents", "Voice Agents", "personal")
+    rejected("Side Projects", "Home", "Home", "Side Projects")
+    rejected("Kleva", "No such project", "No such project", "Kleva")
+    rejected("Kleva", "", "Kleva")
+    rejected("Kleva", "Roadma")  # no partial matches
+    rejected("Kleva", "alpha team")  # exists only in another workspace
+    rejected("Empty Space", "Roadmap", "Roadmap", "Empty Space")  # no projects at all
+    rejected("empty space", "QA")
+    assert files(env.trap) == []
+
+    # Direct call: the same errors, as ToolError (not NameError and the like).
+    for ws_in, pj_in in [("Empty Space", "X"), ("Nowhere", "X"), ("Kleva", "Orbit")]:
+        try:
+            server.create_issue(NewIssue(title="D", project=pj_in, workspace=ws_in))
+        except ToolError:
+            pass
+        else:
+            raise AssertionError(f"direct call ({ws_in!r}, {pj_in!r}) should raise ToolError")
+        assert files(tmp) == []
+
+    # A valid and an invalid call through the SDK, exactly as Claude does it.
+    via_sdk(" kleva ", "roadmap")
+    (order,) = read_orders()
+    assert (order["workspace"], order["project"]) == ("Kleva", "Roadmap")
+    clear()
+
+    # find_project is a helper, not a tool.
+    names = {t.name for t in asyncio.run(server.mcp.list_tools())}
+    assert "find_project" not in names, "find_project must not be registered as a tool"
+    assert "create_issue" in names
+
+    # No structure.json: Orbit has not written it, so nothing can be validated.
+    env.structure.unlink()
+    rejected("Kleva", "Roadmap")
+    rejected("personal", "QA")
+    assert files(env.trap) == []
 print("Tool create_issue OK")

@@ -75,7 +75,9 @@ with env:
         "the result has to be a list of names (strings)"
     )
     assert result != sorted(result), "it must not sort (case-sensitive)"
-    assert result != sorted(result, key=str.casefold), "it must not sort (case-insensitive)"
+    assert result != sorted(result, key=str.casefold), (
+        "it must not sort (case-insensitive)"
+    )
     assert "Empty Space" in result, "a workspace with no projects is still a workspace"
     assert result[-1] == "Empty Space"
     assert "personal" in result and "Personal" not in result, (
@@ -90,7 +92,19 @@ with env:
     assert files(env.inbox) == [], "list_workspaces must not write orders"
     assert files(env.trap) == [], "the tool used inbox.INBOX instead of INBOX_DIR"
     assert not any(
-        op in ("write_text", "write_bytes", "mkdir", "touch", "replace", "rename", "unlink", "rmdir", "open-write", "os.open-write")
+        op
+        in (
+            "write_text",
+            "write_bytes",
+            "mkdir",
+            "touch",
+            "replace",
+            "rename",
+            "unlink",
+            "rmdir",
+            "open-write",
+            "os.open-write",
+        )
         for op, _ in events
     ), f"the tool performed write operations: {events}"
     assert json.loads(env.structure.read_text(encoding="utf-8")) == structure, (
@@ -123,7 +137,9 @@ with env:
     except ToolError:
         pass
     else:
-        raise AssertionError("an empty structure through call_tool should raise ToolError")
+        raise AssertionError(
+            "an empty structure through call_tool should raise ToolError"
+        )
 
     # ------------------------------- no structure.json: Orbit has not written it
     env.structure.unlink()

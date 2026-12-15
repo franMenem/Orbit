@@ -78,16 +78,26 @@ def create_issue(issue: NewIssue) -> dict[str, Any]:
     code. Do not make up the code: if you need it, look it up afterwards
     with list_issues.
 
-    Use it when the user wants to create an issue. If they do not say which
-    project, pick it with list_projects and pass the name exactly as it is
-    listed. If the user's project is not there, ask them.
+    Use it when the user wants to create an issue. Every issue goes in a
+    project, and every project lives in a workspace: the same project name
+    can exist in two workspaces, so both are required. If the user did not
+    say which workspace or project, look them up with list_workspaces and
+    list_projects and ask instead of guessing. If the project does not
+    exist, offer to create it with create_project first.
 
     Create-only: it does not update or delete any issue.
 
-    - issue: the issue data. Required: title (not empty) and project.
-      Optional: details, status, priority (0 to 4), due_date (YYYY-MM-DD),
-      solution and labels.
+    - issue: the issue data. Required: title (not empty), project and
+      workspace. Optional: details, status, priority (0 to 4), due_date
+      (YYYY-MM-DD), solution and labels.
+
+    Fails with an error, without creating anything, if the workspace does
+    not exist or has no project with that name.
     """
+    workspace, project = find_project(issue.workspace, issue.project)
+    issue.workspace = workspace
+    issue.project = project
+    
     return inbox.save_new_issue(issue, INBOX_DIR)
 
 
@@ -148,6 +158,7 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
         raise ToolError("No changes to make. Send at least one field to update")
     return inbox.update_issue(code, data, inbox.EXPORT, INBOX_DIR)
 
+
 @mcp.tool()
 def list_projects() -> list[str]:
     """Return the names of all the projects that exist in Orbit.
@@ -164,8 +175,92 @@ def list_projects() -> list[str]:
     projects = set()
     for issue in inbox.get_all_issues(inbox.EXPORT):
         projects.add(Issue.model_validate(issue).project)
-    
+
     return sorted(projects, reverse=False)
+
+
+@mcp.tool()
+def create_project(name: str, workspace: str, details: str = "") -> dict[str, Any]:
+    """Create a new project inside an existing Orbit workspace.
+
+    It is asynchronous: this leaves an order in Orbit's inbox and Orbit
+    applies it within seconds (or the next time it is opened). The returned
+    dict is that order with its "id", which becomes the project's id. It is
+    not an issue code.
+
+    - name: name of the new project. It cannot be empty. Project names are
+      unique within a workspace (case-insensitive), but the same name can
+      exist in another workspace.
+    - workspace: name of an existing workspace. Use list_workspaces to see
+      them. If the user did not say which workspace, ask them instead of
+      guessing. This tool never creates workspaces.
+    - details: optional description of the project.
+
+    New issues in this project get codes from the first three letters of
+    its name (for example "Orbit Web" -> "ORB-1").
+
+    Fails with an error if the name is empty, the workspace does not exist,
+    or that workspace already has a project with this name.
+    """
+    if not name.strip():
+        raise ToolError("The name is empty. Ask again for a name")
+    structure = inbox.get_structure(inbox.STRUCTURE)
+    for w in structure["workspaces"]:
+        if w["name"].strip().lower() == workspace.strip().lower():
+            for project in w["projects"]:
+                if project["name"].strip().lower() == name.strip().lower():
+                    raise ToolError(
+                        f"The project name already exists. Check in {w['projects']} for availability "
+                    )
+            order = {
+                "action": "create_project",
+                "name": name.strip(),
+                "workspace": w["name"],
+                "details": details,
+            }
+            return inbox.write_to_inbox(order, INBOX_DIR)
+    raise ToolError(f"There is no workspace with this {workspace}")
+
+
+@mcp.tool()
+def list_workspaces() -> list[str]:
+    """Return the names of all Orbit workspaces, in Orbit's order.
+
+    Use it before create_project to pick the workspace, and pass the name
+    exactly as it comes here. When the user names a workspace that is not in
+    this list, tell them which ones exist instead of guessing.
+
+    Fails with an error if Orbit has no workspaces yet (or has not been
+    opened, so it has not written its snapshot).
+
+    Read-only: it does not create, rename or delete anything.
+    """
+    results = []
+    structure = inbox.get_structure(inbox.STRUCTURE)
+    for ws in structure["workspaces"]:
+        results.append(ws["name"])
+
+    if not results:
+        raise ToolError("There are no workspaces")
+
+    return results
+
+def find_project(workspace: str, project: str) -> tuple[str, str]:
+    """Return (workspace, project) with their exact names in Orbit.
+
+    Not a tool: create_issue and update_issue use it to check that the
+    project exists in that workspace before leaving an order. Names are
+    compared trimmed and case-insensitive. Raises ToolError if the workspace
+    does not exist or does not have that project.
+    """
+    structure = inbox.get_structure(inbox.STRUCTURE)
+    for ws in structure["workspaces"]:
+        if ws["name"].lower().strip() == workspace.lower().strip():
+            for pjt in ws["projects"]:
+                if pjt["name"].lower().strip() == project.lower().strip():
+                    return ws["name"], pjt["name"]
+            raise ToolError(f"there is no {project} in this the workspace {workspace}")
+    raise ToolError(f"there is no {workspace} with that name")
 
 if __name__ == "__main__":
     mcp.run()

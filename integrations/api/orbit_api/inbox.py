@@ -31,6 +31,7 @@ the real inbox.
 import json
 import pathlib as pl
 import uuid
+from typing import Any
 
 # Folder where Orbit looks for new orders.
 INBOX = pl.Path.home() / "Library" / "Application Support" / "Orbit" / "Inbox"
@@ -43,6 +44,8 @@ EXPORT = (
     / "Export"
     / "issues.json"
 )
+
+STRUCTURE = EXPORT.parent / "structure.json"
 
 
 def write_to_inbox(data, inbox_dir):
@@ -165,3 +168,18 @@ def delete_issue(code, export_file, inbox_dir):
     # Same reason as in update_issue: we send the code as Orbit has it.
     order = {"action": "delete", "code": ticket["code"]}
     return write_to_inbox(order, inbox_dir)
+
+
+def get_structure(structure_file: pl.Path) -> dict[str, Any]:
+    """Read Orbit's workspaces and projects from `structure.json`.
+
+    - structure_file: Path of the snapshot (STRUCTURE in production).
+    Returns {"workspaces": [...]}, where each workspace has its "projects".
+    If Orbit has not written the file yet, returns {"workspaces": []}, so
+    callers can always read ["workspaces"] without checking first.
+    Read-only: Orbit is the only one that writes this file.
+    """
+    all_workspaces = {"workspaces": []}
+    if structure_file.exists():
+        all_workspaces = json.loads(structure_file.read_text(encoding="utf-8"))
+    return all_workspaces

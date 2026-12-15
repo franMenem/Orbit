@@ -17,6 +17,7 @@ new_issue.py
   - Arguments:
         title      positional, required
         --project  required
+        --workspace required (the NAME of the project's workspace)
         --details  optional
         --solution optional
         --status   optional (if missing, NewIssue's default)
@@ -54,11 +55,22 @@ def read_only_issue(inbox_dir):
 
 def test_minimal_issue():
     inbox_dir = env.new_dir()
-    code = main(["Pay the taxes", "--project", "Personal", "--inbox", str(inbox_dir)])
+    code = main(
+        [
+            "Pay the taxes",
+            "--project",
+            "Personal",
+            "--workspace",
+            "personal",
+            "--inbox",
+            str(inbox_dir),
+        ]
+    )
     assert code == 0
     data = read_only_issue(inbox_dir)
     assert data["title"] == "Pay the taxes"
     assert data["project"] == "Personal"
+    assert data["workspace"] == "personal", "the workspace has to travel in the order"
     assert data["status"] == "backlog"
     assert data["labels"] == []
 
@@ -70,6 +82,8 @@ def test_full_issue():
             "Fix the login",
             "--project",
             "Orbit",
+            "--workspace",
+            "Side Projects",
             "--details",
             "Fails with an expired session",
             "--solution",
@@ -90,6 +104,7 @@ def test_full_issue():
     )
     assert code == 0
     data = read_only_issue(inbox_dir)
+    assert data["workspace"] == "Side Projects"
     assert data["details"] == "Fails with an expired session"
     assert data["solution"] == "Renew the token"
     assert data["status"] == "inProgress"
@@ -100,7 +115,7 @@ def test_full_issue():
 
 def test_invalid_priority_returns_1_and_writes_nothing():
     inbox_dir = env.new_dir()
-    code = main(["X", "--project", "P", "--priority", "9", "--inbox", str(inbox_dir)])
+    code = main(["X", "--project", "P", "--workspace", "W", "--priority", "9", "--inbox", str(inbox_dir)])
     assert code == 1
     assert list(inbox_dir.glob("*.json")) == []
 
@@ -108,14 +123,24 @@ def test_invalid_priority_returns_1_and_writes_nothing():
 def test_invalid_status_returns_1():
     inbox_dir = env.new_dir()
     code = main(
-        ["X", "--project", "P", "--status", "super-urgent", "--inbox", str(inbox_dir)]
+        [
+            "X",
+            "--project",
+            "P",
+            "--workspace",
+            "W",
+            "--status",
+            "super-urgent",
+            "--inbox",
+            str(inbox_dir),
+        ]
     )
     assert code == 1
 
 
 def test_empty_title_returns_1():
     inbox_dir = env.new_dir()
-    assert main(["", "--project", "P", "--inbox", str(inbox_dir)]) == 1
+    assert main(["", "--project", "P", "--workspace", "W", "--inbox", str(inbox_dir)]) == 1
 
 
 def test_missing_project_makes_argparse_exit():
@@ -127,10 +152,21 @@ def test_missing_project_makes_argparse_exit():
         raise AssertionError("Without --project it should exit")
 
 
+def test_missing_workspace_makes_argparse_exit_and_writes_nothing():
+    inbox_dir = env.new_dir()
+    try:
+        main(["X", "--project", "P", "--inbox", str(inbox_dir)])
+    except SystemExit as error:
+        assert error.code == 2, "argparse exits with code 2 when arguments are missing"
+    else:
+        raise AssertionError("Without --workspace it should exit")
+    assert list(inbox_dir.iterdir()) == []
+
+
 def test_inbox_option_is_honoured_not_the_default():
     """With --inbox the order lands THERE and nowhere else (the trap stays empty)."""
     inbox_dir = env.new_dir()
-    assert main(["X", "--project", "P", "--inbox", str(inbox_dir)]) == 0
+    assert main(["X", "--project", "P", "--workspace", "W", "--inbox", str(inbox_dir)]) == 0
     assert len(list(inbox_dir.glob("*.json"))) == 1
     assert env.trap_entries() == [], "the CLI ignored --inbox and used the default"
 
@@ -140,9 +176,11 @@ def test_inbox_default_is_the_inbox_constant():
     nothing is written anywhere."""
     seen = []
     original = new_issue.save_new_issue
-    new_issue.save_new_issue = lambda issue, inbox_dir: seen.append(inbox_dir) or {"id": "stub"}
+    new_issue.save_new_issue = lambda issue, inbox_dir: (
+        seen.append(inbox_dir) or {"id": "stub"}
+    )
     try:
-        assert main(["X", "--project", "P"]) == 0
+        assert main(["X", "--project", "P", "--workspace", "W"]) == 0
     finally:
         new_issue.save_new_issue = original
     assert seen == [new_issue.INBOX], (
@@ -163,6 +201,7 @@ if __name__ == "__main__":
         test_invalid_status_returns_1()
         test_empty_title_returns_1()
         test_missing_project_makes_argparse_exit()
+        test_missing_workspace_makes_argparse_exit_and_writes_nothing()
         test_inbox_option_is_honoured_not_the_default()
         test_inbox_default_is_the_inbox_constant()
     print("new_issue.py OK")

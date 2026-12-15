@@ -33,7 +33,10 @@ with env:
         assert found == Issue.model_validate(d), (
             f"{d['code']}: it returned another issue or an incomplete one"
         )
-        assert get_issue(d["code"].lower()).code == d["code"], "it must be case-insensitive"
+        assert found.workspace == d["workspace"], "the workspace has to come along"
+        assert get_issue(d["code"].lower()).code == d["code"], (
+            "it must be case-insensitive"
+        )
         assert get_issue(d["code"].swapcase()).code == d["code"], (
             "it must be case-insensitive"
         )
@@ -50,13 +53,19 @@ with env:
     for bad in testkit.UNKNOWN_CODES:
         try:
             get_issue(bad)
-            assert False, f"{bad!r} does not exist: it has to raise ToolError, not return"
+            assert False, (
+                f"{bad!r} does not exist: it has to raise ToolError, not return"
+            )
         except ToolError as e:
             message = str(e)
-            assert "does not exist" in message, "the message has to say it was not found"
+            assert "does not exist" in message, (
+                "the message has to say it was not found"
+            )
             assert "list_issues" in message, "the message has to point to list_issues"
             if bad:
-                assert bad in message, "the message has to say which code it did not find"
+                assert bad in message, (
+                    "the message has to say which code it did not find"
+                )
 
     assert "- code:" in (get_issue.__doc__ or ""), (
         "the docstring has to explain the code parameter"

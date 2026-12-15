@@ -22,7 +22,9 @@ def files(folder):
 
 
 def orders(folder):
-    return [json.loads(f.read_text(encoding="utf-8")) for f in Path(folder).glob("*.json")]
+    return [
+        json.loads(f.read_text(encoding="utf-8")) for f in Path(folder).glob("*.json")
+    ]
 
 
 def clear(folder):
@@ -62,7 +64,9 @@ with env:
         "the test must read the fixture structure, not Orbit's structure.json"
     )
     structure = testkit.fixture_structure()
-    workspaces = {w["name"]: [p["name"] for p in w["projects"]] for w in structure["workspaces"]}
+    workspaces = {
+        w["name"]: [p["name"] for p in w["projects"]] for w in structure["workspaces"]
+    }
     # The fixture has to be able to tell the plausible wrong implementations apart.
     assert len(workspaces) >= 3 and any(not p for p in workspaces.values()), (
         "the fixture needs 3+ workspaces and one with no projects"
@@ -99,7 +103,9 @@ with env:
     assert order["id"] == written[0].stem, "the file has to be named <id>.json"
     assert result == order, "the tool has to return the order it wrote, with its id"
     final = str(written[0].resolve()).casefold()
-    assert any(final in paths for op, paths in events), "the order was not written via the guard"
+    assert any(final in paths for op, paths in events), (
+        "the order was not written via the guard"
+    )
 
     # details is optional and defaults to an empty string
     clear(tmp)
@@ -191,7 +197,9 @@ with env:
     except ToolError:
         pass
     else:
-        raise AssertionError("a duplicate through call_tool should have raised ToolError")
+        raise AssertionError(
+            "a duplicate through call_tool should have raised ToolError"
+        )
     assert files(tmp) == [], "the duplicate through call_tool must not write anything"
 
     # ------------------------------- no structure.json: Orbit has not written it

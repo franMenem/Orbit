@@ -32,7 +32,7 @@ import orbit_testkit as testkit  # installs the write guard: keep it before prod
 
 from orbit_api import inbox
 from orbit_api.inbox import save_new_issue
-from orbit_api.models import IssuePriority, IssueStatus, NewIssue
+from orbit_api.models import IssuePriority, IssueStatus, IssueUpdate, NewIssue
 
 env = testkit.Env()
 
@@ -42,15 +42,34 @@ def new_inbox_dir():
 
 
 def test_returns_the_issue_with_an_id():
-    data = save_new_issue(NewIssue(title="A", project="P"), new_inbox_dir())
+    data = save_new_issue(NewIssue(title="A", project="P", workspace="W"), new_inbox_dir())
     assert data["title"] == "A"
     assert data["status"] == "backlog"
     assert len(data["id"]) == 36
 
 
+def test_workspace_is_required_and_travels():
+    for bad in ({}, {"workspace": None}):
+        try:
+            NewIssue(title="A", project="P", **bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"NewIssue without a workspace ({bad}) must fail")
+    inbox_dir = new_inbox_dir()
+    data = save_new_issue(
+        NewIssue(title="A", project="P", workspace="Side Projects"), inbox_dir
+    )
+    assert data["workspace"] == "Side Projects"
+    on_disk = json.loads((inbox_dir / f"{data['id']}.json").read_text("utf-8"))
+    assert on_disk["workspace"] == "Side Projects"
+    assert "workspace" in IssueUpdate().model_fields, "IssueUpdate accepts workspace"
+    assert IssueUpdate().workspace is None, "and it is optional there"
+
+
 def test_writes_json_with_date_and_non_ascii_characters():
     inbox_dir = new_inbox_dir()
-    issue = NewIssue(title="Café setup", project="P", due_date="2026-11-10")
+    issue = NewIssue(title="Café setup", project="P", workspace="W", due_date="2026-11-10")
     data = save_new_issue(issue, inbox_dir)
     text = (inbox_dir / f"{data['id']}.json").read_text(encoding="utf-8")
     assert json.loads(text) == data
@@ -59,13 +78,13 @@ def test_writes_json_with_date_and_non_ascii_characters():
 
 def test_creates_the_folder_if_missing():
     inbox_dir = new_inbox_dir() / "Orbit" / "Inbox"
-    data = save_new_issue(NewIssue(title="A", project="P"), inbox_dir)
+    data = save_new_issue(NewIssue(title="A", project="P", workspace="W"), inbox_dir)
     assert (inbox_dir / f"{data['id']}.json").exists()
 
 
 def test_leaves_no_temporary_files():
     inbox_dir = new_inbox_dir()
-    data = save_new_issue(NewIssue(title="A", project="P"), inbox_dir)
+    data = save_new_issue(NewIssue(title="A", project="P", workspace="W"), inbox_dir)
     names = [path.name for path in inbox_dir.iterdir()]
     assert names == [f"{data['id']}.json"], f"Something extra was left: {names}"
 
@@ -80,7 +99,7 @@ def test_write_is_atomic_tmp_then_rename():
     """
     inbox_dir = new_inbox_dir()
     with testkit.record_writes() as events:
-        data = save_new_issue(NewIssue(title="Atomic", project="P"), inbox_dir)
+        data = save_new_issue(NewIssue(title="Atomic", project="P", workspace="W"), inbox_dir)
     final = os.path.realpath(inbox_dir / f"{data['id']}.json").casefold()
     temp = os.path.realpath(inbox_dir / f"{data['id']}.tmp").casefold()
 
@@ -101,15 +120,23 @@ def test_write_is_atomic_tmp_then_rename():
     assert (temp, final) in renames, (
         f"the .tmp has to be renamed to the .json in one step, saw: {renames}"
     )
-    first_write = next(i for i, (op, paths) in enumerate(events) if paths and paths[0] == temp)
-    rename_at = next(i for i, (op, paths) in enumerate(events) if paths == (temp, final))
+    first_write = next(
+        i for i, (op, paths) in enumerate(events) if paths and paths[0] == temp
+    )
+    rename_at = next(
+        i for i, (op, paths) in enumerate(events) if paths == (temp, final)
+    )
     assert first_write < rename_at, "the .tmp has to be written BEFORE the rename"
     assert not (inbox_dir / f"{data['id']}.tmp").exists()
 
 
 def test_enum_values_match_orbit_swift():
     assert [s.value for s in IssueStatus] == [
-        "backlog", "todo", "inProgress", "done", "cancelled"
+        "backlog",
+        "todo",
+        "inProgress",
+        "done",
+        "cancelled",
     ]
     assert [p.value for p in IssuePriority] == [0, 1, 2, 3, 4]
     assert IssueStatus.cancelled.value == "cancelled", "double l, like the Swift enum"
@@ -120,18 +147,21 @@ def test_issue_with_every_status_and_priority_is_written_exactly():
     for status in IssueStatus:
         for priority in IssuePriority:
             data = save_new_issue(
-                NewIssue(title="T", project="P", status=status, priority=priority),
+                NewIssue(title="T", project="P", workspace="W", status=status, priority=priority),
                 inbox_dir,
             )
             on_disk = json.loads(
                 (inbox_dir / f"{data['id']}.json").read_text(encoding="utf-8")
             )
-            assert on_disk["status"] == status.value and on_disk["priority"] == priority.value
+            assert (
+                on_disk["status"] == status.value
+                and on_disk["priority"] == priority.value
+            )
 
 
 def test_get_pending_orders_reads_only_top_level_json():
     inbox_dir = new_inbox_dir()
-    data = save_new_issue(NewIssue(title="Pending", project="P"), inbox_dir)
+    data = save_new_issue(NewIssue(title="Pending", project="P", workspace="W"), inbox_dir)
     # What Orbit leaves around: a Failed/ folder with a .json it could not
     # apply, and a half-written .tmp. Neither is a pending order.
     (inbox_dir / "Failed").mkdir()
@@ -158,6 +188,7 @@ def test_get_issue_matches_the_exact_code_only():
 if __name__ == "__main__":
     with env:
         test_returns_the_issue_with_an_id()
+        test_workspace_is_required_and_travels()
         test_writes_json_with_date_and_non_ascii_characters()
         test_creates_the_folder_if_missing()
         test_leaves_no_temporary_files()

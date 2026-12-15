@@ -23,9 +23,10 @@ It gives the tests three things:
 2. The fixture data. FIXTURE_ISSUES (the export): codes that do not exist in
    Orbit's real naming (TST-n), all statuses and priorities, with and without
    due date, a code that is a prefix of another (TST-1 / TST-10), and more than
-   10 distinct mixed-case project names with duplicates. FIXTURE_STRUCTURE
-   (structure.json): mixed-case workspaces and projects, the same project name
-   in several workspaces, and an empty workspace.
+   10 distinct mixed-case project names with duplicates; every row carries its
+   "workspace" and it agrees with FIXTURE_STRUCTURE (checked at import).
+   FIXTURE_STRUCTURE (structure.json): mixed-case workspaces and projects, the
+   same project name in several workspaces, and an empty workspace.
 3. Env: a context manager that writes the fixture export to a temp dir, gives
    a temp inbox and a "trap" dir, lets the tests patch module-level constants,
    cleans everything up, and finally checks that the real Inbox folder is
@@ -200,11 +201,14 @@ def record_writes():
 # ---------------------------------------------------------- the fixture data
 
 
-def _issue(code, project, status, priority, due_date=None, labels=(), title=None):
+def _issue(
+    code, workspace, project, status, priority, due_date=None, labels=(), title=None
+):
     return {
         "code": code,
         "title": title or f"Fixture {code}",
         "project": project,
+        "workspace": workspace,
         "details": f"details of {code}",
         "solution": "",
         "status": status,
@@ -219,19 +223,19 @@ def _issue(code, project, status, priority, due_date=None, labels=(), title=None
 # TST-10 and TST-11 come BEFORE TST-1 on purpose: a "startswith" or "contains"
 # lookup of "TST-1" would then return TST-10 instead of TST-1.
 FIXTURE_ISSUES = [
-    _issue("TST-10", "beta", "inProgress", 2, "2026-11-10", ["bug", "api"]),
-    _issue("TST-11", "Beta", "done", 3, None, ["done"]),
-    _issue("TST-1", "Alpha", "backlog", 0),
-    _issue("TST-2", "alpha", "todo", 1, "2026-11-20", ["api"]),
-    _issue("TST-3", "Alpha", "cancelled", 4, "2026-12-01", ["x"]),
-    _issue("TST-4", "alpha team", "backlog", 2),
-    _issue("TST-5", "Zulu", "todo", 3),
-    _issue("TST-6", "zeta", "inProgress", 1),
-    _issue("TST-7", "Echo", "done", 0),
-    _issue("TST-8", "delta", "backlog", 4),
-    _issue("TST-9", "Delta", "todo", 2),
-    _issue("TST-12", "gamma", "backlog", 1),
-    _issue("TST-13", "foxtrot", "cancelled", 3),
+    _issue("TST-10", "Kleva", "beta", "inProgress", 2, "2026-11-10", ["bug", "api"]),
+    _issue("TST-11", "personal", "Beta", "done", 3, None, ["done"]),
+    _issue("TST-1", "Kleva", "Alpha", "backlog", 0),
+    _issue("TST-2", "personal", "alpha", "todo", 1, "2026-11-20", ["api"]),
+    _issue("TST-3", "Kleva", "Alpha", "cancelled", 4, "2026-12-01", ["x"]),
+    _issue("TST-4", "Side Projects", "alpha team", "backlog", 2),
+    _issue("TST-5", "Kleva", "Zulu", "todo", 3),
+    _issue("TST-6", "personal", "zeta", "inProgress", 1),
+    _issue("TST-7", "Side Projects", "Echo", "done", 0),
+    _issue("TST-8", "Kleva", "delta", "backlog", 4),
+    _issue("TST-9", "personal", "Delta", "todo", 2),
+    _issue("TST-12", "personal", "gamma", "backlog", 1),
+    _issue("TST-13", "Kleva", "foxtrot", "cancelled", 3),
 ]
 FIXTURE_CODES = [i["code"] for i in FIXTURE_ISSUES]
 # Codes that must NOT be found: prefixes, substrings, near misses, empty.
@@ -280,6 +284,11 @@ FIXTURE_STRUCTURE = {
                 _project("pr-k1", "Voice Agents", "VOI", 3),
                 _project("pr-k2", "QA", "QA", 5),
                 _project("pr-k3", "Roadmap", "ROA", 1),
+                _project("pr-k4", "Alpha", "ALP", 2),
+                _project("pr-k5", "beta", "BET", 1),
+                _project("pr-k6", "Zulu", "ZUL", 1),
+                _project("pr-k7", "delta", "DEL", 1),
+                _project("pr-k8", "foxtrot", "FOX", 1),
             ],
         ),
         _workspace(
@@ -289,6 +298,11 @@ FIXTURE_STRUCTURE = {
                 _project("pr-p1", "Home", "HOM", 2),
                 _project("pr-p2", "qa", "QAP", 0),
                 _project("pr-p3", "Roadmap", "ROP", 4),
+                _project("pr-p4", "alpha", "ALA", 1),
+                _project("pr-p5", "Beta", "BEA", 1),
+                _project("pr-p6", "zeta", "ZET", 1),
+                _project("pr-p7", "Delta", "DLT", 1),
+                _project("pr-p8", "gamma", "GAM", 1),
             ],
         ),
         _workspace(
@@ -297,6 +311,8 @@ FIXTURE_STRUCTURE = {
             [
                 _project("pr-s1", "Orbit", "ORB", 30),
                 _project("pr-s2", "Roadmap", "ROS", 0),
+                _project("pr-s3", "alpha team", "ALT", 1),
+                _project("pr-s4", "Echo", "ECH", 1),
             ],
         ),
         _workspace("ws-empty", "Empty Space", []),
@@ -307,6 +323,18 @@ FIXTURE_STRUCTURE = {
 def fixture_structure():
     """A fresh deep copy, so a test can never alter the shared fixture."""
     return copy.deepcopy(FIXTURE_STRUCTURE)
+
+
+# The two fixtures have to agree: every issue's project exists in the issue's
+# workspace (Orbit exports the project's workspace name on every issue).
+_PROJECTS_BY_WORKSPACE = {
+    w["name"]: {p["name"] for p in w["projects"]} for w in FIXTURE_STRUCTURE["workspaces"]
+}
+for _row in FIXTURE_ISSUES:
+    assert _row["project"] in _PROJECTS_BY_WORKSPACE.get(_row["workspace"], ()), (
+        f"fixture mismatch: {_row['code']} says project {_row['project']!r} in "
+        f"workspace {_row['workspace']!r}, which structure.json does not have"
+    )
 
 
 # ------------------------------------------------------------------- the Env

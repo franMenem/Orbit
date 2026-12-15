@@ -34,6 +34,9 @@ with env:
         "issues are missing or extra, or they come incomplete"
     )
     assert len(result) == len(expected), "duplicates or missing issues"
+    assert {i.code: i.workspace for i in result} == {
+        d["code"]: d["workspace"] for d in raw_issues
+    }, "every issue has to come with its workspace"
     assert sorted(i.code for i in result) == sorted(testkit.FIXTURE_CODES)
 
     assert mcp.name != "Sumar", "rename the server"

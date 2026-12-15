@@ -16,12 +16,14 @@ models.py
   - NewIssue (Pydantic), what the client sends:
         title      text, required, cannot be empty
         project    text, required (the NAME of the project in Orbit)
+        workspace  text, required (the NAME of the project's workspace)
         details    text, optional, defaults to ""
         status     IssueStatus, optional, defaults to backlog
         priority   IssuePriority, optional, defaults to none
         due_date   date (datetime.date), optional, defaults to None
         solution   text, optional, defaults to ""
         labels     LIST of texts, defaults to [] (empty list)
+  - A create WITHOUT workspace is a 422 and writes nothing.
   - Sending labels as a single text ("bug") instead of a list is a 422.
 
 main.py
@@ -86,12 +88,13 @@ def point_at_temp_dirs():
 
 def test_creates_minimal_issue_with_defaults():
     response = client.post(
-        "/issues", json={"title": "Pay the taxes", "project": "Personal"}
+        "/issues", json={"title": "Pay the taxes", "project": "Personal", "workspace": "W"}
     )
     assert response.status_code == 201
     data = response.json()
     assert data["title"] == "Pay the taxes"
     assert data["project"] == "Personal"
+    assert data["workspace"] == "W"
     assert data["details"] == ""
     assert data["status"] == "backlog"
     assert data["priority"] == 0
@@ -102,7 +105,7 @@ def test_creates_minimal_issue_with_defaults():
 def test_creates_full_issue():
     issue = {
         "title": "Finish the system prompt",
-        "project": "Email agent",
+        "project": "Email agent", "workspace": "W",
         "details": "Move everything to English",
         "status": "inProgress",
         "priority": 3,
@@ -116,34 +119,42 @@ def test_creates_full_issue():
 
 
 def test_each_issue_has_its_own_id():
-    a = client.post("/issues", json={"title": "A", "project": "P"}).json()
-    b = client.post("/issues", json={"title": "B", "project": "P"}).json()
+    a = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
+    b = client.post("/issues", json={"title": "B", "project": "P", "workspace": "W"}).json()
     assert a["id"] != b["id"]
 
 
+def test_missing_workspace_gives_422():
+    response = client.post("/issues", json={"title": "A", "project": "P"})
+    assert response.status_code == 422
+    assert "workspace" in response.text, "the error has to say what is missing"
+
+
 def test_missing_title_gives_422():
-    assert client.post("/issues", json={"project": "P"}).status_code == 422
+    assert client.post("/issues", json={"project": "P", "workspace": "W"}).status_code == 422
 
 
 def test_empty_title_gives_422():
-    assert client.post("/issues", json={"title": "", "project": "P"}).status_code == 422
+    assert client.post("/issues", json={"title": "", "project": "P", "workspace": "W"}).status_code == 422
 
 
 def test_invalid_status_gives_422():
     response = client.post(
-        "/issues", json={"title": "X", "project": "P", "status": "super-urgent"}
+        "/issues", json={"title": "X", "project": "P", "workspace": "W", "status": "super-urgent"}
     )
     assert response.status_code == 422
 
 
 def test_out_of_range_priority_gives_422():
-    response = client.post("/issues", json={"title": "X", "project": "P", "priority": 9})
+    response = client.post(
+        "/issues", json={"title": "X", "project": "P", "workspace": "W", "priority": 9}
+    )
     assert response.status_code == 422
 
 
 def test_invalid_date_gives_422():
     response = client.post(
-        "/issues", json={"title": "X", "project": "P", "due_date": "tomorrow"}
+        "/issues", json={"title": "X", "project": "P", "workspace": "W", "due_date": "tomorrow"}
     )
     assert response.status_code == 422
 
@@ -153,7 +164,7 @@ def test_invalid_date_gives_422():
 
 def test_creates_one_json_per_issue():
     orbit_api.main.INBOX = new_inbox_dir()
-    data = client.post("/issues", json={"title": "A", "project": "P"}).json()
+    data = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
     path = orbit_api.main.INBOX / f"{data['id']}.json"
     assert path.exists(), f"Could not find {path.name} in the inbox"
     assert json.loads(path.read_text(encoding="utf-8")) == data, (
@@ -165,7 +176,7 @@ def test_json_with_date_and_non_ascii_characters():
     orbit_api.main.INBOX = new_inbox_dir()
     issue = {
         "title": "Review the café configuration",
-        "project": "Orbit",
+        "project": "Orbit", "workspace": "W",
         "due_date": "2026-11-10",
     }
     data = client.post("/issues", json=issue).json()
@@ -176,20 +187,38 @@ def test_json_with_date_and_non_ascii_characters():
 
 def test_creates_the_folder_if_it_does_not_exist():
     orbit_api.main.INBOX = new_inbox_dir() / "Orbit" / "Inbox"
-    data = client.post("/issues", json={"title": "A", "project": "P"}).json()
+    data = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
     assert (orbit_api.main.INBOX / f"{data['id']}.json").exists()
 
 
 def test_invalid_request_writes_nothing():
     orbit_api.main.INBOX = new_inbox_dir()
-    client.post("/issues", json={"title": "", "project": "P"})
+    client.post("/issues", json={"title": "", "project": "P", "workspace": "W"})
     assert list(orbit_api.main.INBOX.iterdir()) == []
+
+
+def test_missing_workspace_writes_nothing():
+    orbit_api.main.INBOX = new_inbox_dir()
+    client.post("/issues", json={"title": "A", "project": "P"})
+    assert list(orbit_api.main.INBOX.iterdir()) == []
+
+
+def test_order_carries_the_workspace():
+    orbit_api.main.INBOX = new_inbox_dir()
+    data = client.post(
+        "/issues", json={"title": "A", "project": "P", "workspace": "Side Projects"}
+    ).json()
+    assert data["workspace"] == "Side Projects"
+    on_disk = json.loads(
+        (orbit_api.main.INBOX / f"{data['id']}.json").read_text(encoding="utf-8")
+    )
+    assert on_disk["workspace"] == "Side Projects", "the workspace must reach the file"
 
 
 def test_each_issue_is_a_different_file():
     orbit_api.main.INBOX = new_inbox_dir()
-    client.post("/issues", json={"title": "A", "project": "P"})
-    client.post("/issues", json={"title": "B", "project": "P"})
+    client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"})
+    client.post("/issues", json={"title": "B", "project": "P", "workspace": "W"})
     assert len(list(orbit_api.main.INBOX.glob("*.json"))) == 2
 
 
@@ -205,8 +234,8 @@ def test_get_without_folder_returns_empty_list():
 
 def test_get_returns_the_created_issues():
     orbit_api.main.INBOX = new_inbox_dir()
-    a = client.post("/issues", json={"title": "A", "project": "P"}).json()
-    b = client.post("/issues", json={"title": "B", "project": "P"}).json()
+    a = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
+    b = client.post("/issues", json={"title": "B", "project": "P", "workspace": "W"}).json()
     items = client.get("/issues/pendientes").json()
     assert len(items) == 2
     assert {issue["id"] for issue in items} == {a["id"], b["id"]}
@@ -218,7 +247,7 @@ def test_get_returns_the_full_content():
         "/issues",
         json={
             "title": "Review the configuration",
-            "project": "Orbit",
+            "project": "Orbit", "workspace": "W",
             "status": "todo",
             "priority": 2,
             "due_date": "2026-11-20",
@@ -229,7 +258,7 @@ def test_get_returns_the_full_content():
 
 def test_get_ignores_what_is_not_json():
     orbit_api.main.INBOX = new_inbox_dir()
-    client.post("/issues", json={"title": "A", "project": "P"})
+    client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"})
     (orbit_api.main.INBOX / ".DS_Store").write_text("macOS junk")
     (orbit_api.main.INBOX / "notes.txt").write_text("this is not an issue")
     assert len(client.get("/issues/pendientes").json()) == 1
@@ -238,11 +267,11 @@ def test_get_ignores_what_is_not_json():
 def test_get_ignores_failed_folder_and_leftover_tmp():
     """Orbit moves orders it cannot apply to Failed/; a crash can leave a .tmp."""
     orbit_api.main.INBOX = new_inbox_dir()
-    created = client.post("/issues", json={"title": "A", "project": "P"}).json()
+    created = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
     failed = orbit_api.main.INBOX / "Failed"
     failed.mkdir()
     (failed / "old.json").write_text(
-        json.dumps({"id": "failed-order", "title": "Failed", "project": "P"}),
+        json.dumps({"id": "failed-order", "title": "Failed", "project": "P", "workspace": "W"}),
         encoding="utf-8",
     )
     (orbit_api.main.INBOX / "half.tmp").write_text('{"id": "x', encoding="utf-8")
@@ -257,7 +286,7 @@ def test_get_ignores_failed_folder_and_leftover_tmp():
 
 def test_labels_and_solution_defaults():
     orbit_api.main.INBOX = new_inbox_dir()
-    data = client.post("/issues", json={"title": "A", "project": "P"}).json()
+    data = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
     assert data["solution"] == ""
     assert data["labels"] == []
 
@@ -266,7 +295,7 @@ def test_labels_and_solution_are_saved():
     orbit_api.main.INBOX = new_inbox_dir()
     issue = {
         "title": "Fix the login",
-        "project": "Orbit",
+        "project": "Orbit", "workspace": "W",
         "solution": "The token had to be renewed",
         "labels": ["bug", "api"],
     }
@@ -287,7 +316,7 @@ def test_every_status_and_priority_is_accepted_and_saved_exactly():
                 "/issues",
                 json={
                     "title": "T",
-                    "project": "P",
+                    "project": "P", "workspace": "W",
                     "status": status.value,
                     "priority": priority.value,
                 },
@@ -296,7 +325,9 @@ def test_every_status_and_priority_is_accepted_and_saved_exactly():
             data = response.json()
             assert data["status"] == status.value and data["priority"] == priority.value
             on_disk = json.loads(
-                (orbit_api.main.INBOX / f"{data['id']}.json").read_text(encoding="utf-8")
+                (orbit_api.main.INBOX / f"{data['id']}.json").read_text(
+                    encoding="utf-8"
+                )
             )
             assert on_disk == data
 
@@ -304,12 +335,12 @@ def test_every_status_and_priority_is_accepted_and_saved_exactly():
 def test_wrong_enum_spellings_give_422():
     for bad in ("canceled", "in_progress", "inprogress", "Done", ""):
         response = client.post(
-            "/issues", json={"title": "X", "project": "P", "status": bad}
+            "/issues", json={"title": "X", "project": "P", "workspace": "W", "status": bad}
         )
         assert response.status_code == 422, f"status {bad!r} must be rejected"
     for bad in (-1, 5, "high"):
         response = client.post(
-            "/issues", json={"title": "X", "project": "P", "priority": bad}
+            "/issues", json={"title": "X", "project": "P", "workspace": "W", "priority": bad}
         )
         assert response.status_code == 422, f"priority {bad!r} must be rejected"
 
@@ -317,7 +348,7 @@ def test_wrong_enum_spellings_give_422():
 def test_writes_go_to_tmp_then_rename_to_json():
     orbit_api.main.INBOX = new_inbox_dir()
     with testkit.record_writes() as events:
-        data = client.post("/issues", json={"title": "A", "project": "P"}).json()
+        data = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
     final = os.path.realpath(orbit_api.main.INBOX / f"{data['id']}.json").casefold()
     temp = os.path.realpath(orbit_api.main.INBOX / f"{data['id']}.tmp").casefold()
     direct = [
@@ -333,7 +364,7 @@ def test_writes_go_to_tmp_then_rename_to_json():
 
 def test_labels_must_be_a_list():
     response = client.post(
-        "/issues", json={"title": "A", "project": "P", "labels": "bug"}
+        "/issues", json={"title": "A", "project": "P", "workspace": "W", "labels": "bug"}
     )
     assert response.status_code == 422
 
@@ -345,6 +376,7 @@ if __name__ == "__main__":
         test_creates_full_issue()
         test_each_issue_has_its_own_id()
         test_missing_title_gives_422()
+        test_missing_workspace_gives_422()
         test_empty_title_gives_422()
         test_invalid_status_gives_422()
         test_out_of_range_priority_gives_422()
@@ -355,6 +387,8 @@ if __name__ == "__main__":
         test_json_with_date_and_non_ascii_characters()
         test_creates_the_folder_if_it_does_not_exist()
         test_invalid_request_writes_nothing()
+        test_missing_workspace_writes_nothing()
+        test_order_carries_the_workspace()
         test_each_issue_is_a_different_file()
         test_every_status_and_priority_is_accepted_and_saved_exactly()
         test_wrong_enum_spellings_give_422()

@@ -57,7 +57,9 @@ with env:
     assert order["id"] in str(result), (
         "what the tool returns has to include the order id"
     )
-    assert sorted(p.name for p in tmp.iterdir()) == [f"{order['id']}.json"], "no leftovers"
+    assert sorted(p.name for p in tmp.iterdir()) == [f"{order['id']}.json"], (
+        "no leftovers"
+    )
     for f in tmp.glob("*.json"):
         f.unlink()
 
@@ -76,10 +78,20 @@ with env:
     for f in tmp.glob("*.json"):
         f.unlink()
 
+    # 2b) workspace is optional in the changes and, when sent, travels as is.
+    server.update_issue(target, IssueUpdate(workspace="Kleva"))
+    [order] = orders(tmp)
+    assert order["workspace"] == "Kleva"
+    assert set(order) == {"id", "action", "code", "workspace"}
+    for f in tmp.glob("*.json"):
+        f.unlink()
+
     # 3) Every status value, spelled exactly like Orbit (inProgress, cancelled).
     for status in IssueStatus:
         server.update_issue(target, IssueUpdate(status=status))
-    assert sorted(o["status"] for o in orders(tmp)) == sorted(s.value for s in IssueStatus)
+    assert sorted(o["status"] for o in orders(tmp)) == sorted(
+        s.value for s in IssueStatus
+    )
     for f in tmp.glob("*.json"):
         f.unlink()
 
@@ -87,7 +99,9 @@ with env:
     for code in ("TST-1", "tst-10", "TST-11"):
         server.update_issue(code, IssueUpdate(status="done"))
         [order] = orders(tmp)
-        assert order["code"] == code.upper(), f"asked for {code}, order says {order['code']}"
+        assert order["code"] == code.upper(), (
+            f"asked for {code}, order says {order['code']}"
+        )
         for f in tmp.glob("*.json"):
             f.unlink()
 
@@ -110,12 +124,16 @@ with env:
     for changes in ({"status": "canceled"}, {"priority": 9}, {"title": ""}):
         try:
             asyncio.run(
-                server.mcp.call_tool("update_issue", {"code": target, "changes": changes})
+                server.mcp.call_tool(
+                    "update_issue", {"code": target, "changes": changes}
+                )
             )
         except ToolError:
             pass
         else:
-            raise AssertionError(f"update_issue with {changes} should have raised ToolError")
+            raise AssertionError(
+                f"update_issue with {changes} should have raised ToolError"
+            )
         assert not list(tmp.iterdir()), "on invalid input it must not write anything"
     assert env.trap_entries() == []
 print("Tool update_issue OK")

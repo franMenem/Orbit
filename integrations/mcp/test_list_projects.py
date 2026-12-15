@@ -15,7 +15,9 @@ env = testkit.Env()
 with env:
     env.point_mcp(inbox, server)
     raw_issues = inbox.get_all_issues(inbox.EXPORT)
-    assert inbox.EXPORT == env.export, "the test must read the fixture, not Orbit's export"
+    assert inbox.EXPORT == env.export, (
+        "the test must read the fixture, not Orbit's export"
+    )
 
     registered = [t.name for t in asyncio.run(mcp.list_tools())]
     assert "list_projects" in registered, (
@@ -51,6 +53,8 @@ with env:
     )
 
     doc = (list_projects.__doc__ or "").lower()
-    assert "create_issue" in doc, "the docstring has to say the names are for create_issue"
+    assert "create_issue" in doc, (
+        "the docstring has to say the names are for create_issue"
+    )
     assert "read-only" in doc, "the docstring has to say it is read-only"
 print("Tool list_projects OK")

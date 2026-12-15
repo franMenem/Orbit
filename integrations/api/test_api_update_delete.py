@@ -11,7 +11,7 @@ Orbit applies it (in ~1 second). That is why these endpoints answer 202
 
 models.py
   - IssueUpdate: the same fields as NewIssue (except id), ALL optional with
-    default None. title, if present, cannot be "".
+    default None (workspace included). title, if present, cannot be "".
 
 inbox.py
   - A function that writes ANY dict to the inbox: it adds a new "id", writes
@@ -92,6 +92,16 @@ def test_patch_writes_an_update_command():
     assert read_command(data) == data, "The file must equal the response"
 
 
+def test_patch_workspace_is_optional_and_travels_when_sent():
+    prepare()
+    data = client.patch("/issues/TST-2", json={"workspace": "Kleva"}).json()
+    assert data["workspace"] == "Kleva"
+    assert set(data) == {"action", "id", "code", "workspace"}
+    assert read_command(data) == data
+    data = client.patch("/issues/TST-2", json={"status": "done"}).json()
+    assert "workspace" not in data, "not sent, so it must not travel"
+
+
 def test_patch_uses_orbits_code():
     prepare()
     data = client.patch("/issues/tst-2", json={"priority": 4}).json()
@@ -145,9 +155,17 @@ def test_patch_unknown_code_gives_404_and_writes_nothing():
 
 def test_patch_prefix_code_updates_the_exact_issue():
     prepare()
-    assert client.patch("/issues/TST-1", json={"status": "done"}).json()["code"] == "TST-1"
-    assert client.patch("/issues/TST-10", json={"status": "done"}).json()["code"] == "TST-10"
-    assert client.patch("/issues/tst-11", json={"status": "done"}).json()["code"] == "TST-11"
+    assert (
+        client.patch("/issues/TST-1", json={"status": "done"}).json()["code"] == "TST-1"
+    )
+    assert (
+        client.patch("/issues/TST-10", json={"status": "done"}).json()["code"]
+        == "TST-10"
+    )
+    assert (
+        client.patch("/issues/tst-11", json={"status": "done"}).json()["code"]
+        == "TST-11"
+    )
 
 
 def test_patch_partial_code_gives_404_and_writes_nothing():
@@ -214,7 +232,7 @@ def test_delete_partial_code_gives_404_and_writes_nothing():
 
 def test_post_is_unchanged():
     prepare()
-    data = client.post("/issues", json={"title": "A", "project": "P"}).json()
+    data = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
     assert "action" not in data
     assert read_command(data) == data
 
@@ -223,6 +241,7 @@ if __name__ == "__main__":
     with env:
         point_at_temp_dirs()
         test_patch_writes_an_update_command()
+        test_patch_workspace_is_optional_and_travels_when_sent()
         test_patch_uses_orbits_code()
         test_patch_several_fields()
         test_patch_every_status_and_priority_travels_exactly()

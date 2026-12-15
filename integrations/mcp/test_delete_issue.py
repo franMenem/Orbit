@@ -35,7 +35,9 @@ assert "confirm" in doc, (
 
 
 def orders(folder):
-    return [json.loads(f.read_text(encoding="utf-8")) for f in Path(folder).glob("*.json")]
+    return [
+        json.loads(f.read_text(encoding="utf-8")) for f in Path(folder).glob("*.json")
+    ]
 
 
 with env:
@@ -67,7 +69,9 @@ with env:
     for code in ("TST-1", "tst-10", "TST-11"):
         server.delete_issue(code)
         [order] = orders(tmp)
-        assert order["code"] == code.upper(), f"asked for {code}, order says {order['code']}"
+        assert order["code"] == code.upper(), (
+            f"asked for {code}, order says {order['code']}"
+        )
         for f in tmp.glob("*.json"):
             f.unlink()
 
@@ -80,17 +84,27 @@ with env:
             )
         except ToolError as e:
             message = str(e)
-            assert "does not exist" in message, "the message has to say it was not found"
+            assert "does not exist" in message, (
+                "the message has to say it was not found"
+            )
             assert "list_issues" in message, "the message has to point to list_issues"
             if bad:
-                assert bad in message, "the message has to say which code it did not find"
+                assert bad in message, (
+                    "the message has to say which code it did not find"
+                )
         assert not list(tmp.iterdir()), (
             "with a nonexistent code it must not write anything"
         )
 
     # Same through the SDK, exactly as Claude calls it: unknown code, a prefix,
     # and wrong argument types.
-    for args in ({"code": "TST-"}, {"code": "ST-1"}, {"code": "ZZZ-1"}, {"code": 5}, {}):
+    for args in (
+        {"code": "TST-"},
+        {"code": "ST-1"},
+        {"code": "ZZZ-1"},
+        {"code": 5},
+        {},
+    ):
         try:
             asyncio.run(server.mcp.call_tool("delete_issue", args))
         except ToolError:

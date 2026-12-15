@@ -6,7 +6,7 @@ POST /issues: it validates the data with NewIssue and leaves the order in the
 inbox (see inbox.py), from where Orbit imports it.
 
 Example:
-    uv run python -m orbit_api.new_issue "Fix login" --project Web --priority 3
+    uv run python -m orbit_api.new_issue "Fix login" --project Web --workspace Work --priority 3
 """
 
 import argparse
@@ -30,6 +30,7 @@ def main(args) -> int:
     parser = argparse.ArgumentParser(description="Create a new issue")
     parser.add_argument("title")
     parser.add_argument("--project", required=True)
+    parser.add_argument("--workspace", required=True)
     parser.add_argument("--details")
     parser.add_argument("--solution")
     parser.add_argument("--status")

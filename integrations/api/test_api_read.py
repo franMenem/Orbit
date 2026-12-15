@@ -77,6 +77,18 @@ def test_fixture_export_is_the_default_one():
     assert client.get("/issues").json() == ISSUES
 
 
+def test_issues_expose_their_workspace():
+    use_export(ISSUES)
+    listed = client.get("/issues").json()
+    assert all(issue["workspace"] for issue in listed), "every row has a workspace"
+    assert {i["code"]: i["workspace"] for i in listed} == {
+        code: issue["workspace"] for code, issue in BY_CODE.items()
+    }
+    assert len({i["workspace"] for i in listed}) > 1, "the fixture mixes workspaces"
+    for code, issue in BY_CODE.items():
+        assert client.get(f"/issues/{code}").json()["workspace"] == issue["workspace"]
+
+
 def test_get_by_code():
     use_export(ISSUES)
     for code, issue in BY_CODE.items():
@@ -120,7 +132,7 @@ def test_get_code_without_export_gives_404():
 
 def test_pending_still_works():
     main.INBOX = env.new_dir()
-    client.post("/issues", json={"title": "A", "project": "P"})
+    client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"})
     response = client.get("/issues/pendientes")
     assert response.status_code == 200, "Is /issues/{code} swallowing it?"
     assert len(response.json()) == 1
@@ -132,6 +144,7 @@ if __name__ == "__main__":
         test_get_without_export_returns_empty_list()
         test_get_returns_what_orbit_exported()
         test_fixture_export_is_the_default_one()
+        test_issues_expose_their_workspace()
         test_get_by_code()
         test_prefix_code_returns_the_exact_issue()
         test_get_by_code_is_case_insensitive()

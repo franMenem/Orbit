@@ -49,6 +49,7 @@ class NewIssue(BaseModel):
     due_date: date | None = None
     solution: str = ""
     labels: list[str] = []
+    workspace: str
 
 
 class Issue(NewIssue):
@@ -74,3 +75,4 @@ class IssueUpdate(BaseModel):
     due_date: date | None = None
     solution: str | None = None
     labels: list[str] | None = None
+    workspace: str | None = None
