@@ -38,9 +38,7 @@ def rejected(*args, **kwargs):
         server.update_project(*args, **kwargs)
     except ToolError as error:
         return error
-    raise AssertionError(
-        f"update_project{args}{kwargs} should have raised ToolError"
-    )
+    raise AssertionError(f"update_project{args}{kwargs} should have raised ToolError")
 
 
 def only_order(folder):
@@ -68,9 +66,9 @@ assert set(tool.input_schema["properties"]) == {
 assert set(tool.input_schema["required"]) == {"project", "workspace"}, (
     "only project and workspace are required; name, details and move are optional"
 )
-assert "find_workspace" not in {
-    t.name for t in asyncio.run(server.mcp.list_tools())
-}, "find_workspace is a helper, not a tool"
+assert "find_workspace" not in {t.name for t in asyncio.run(server.mcp.list_tools())}, (
+    "find_workspace is a helper, not a tool"
+)
 
 with env:
     env.point_mcp(inbox, server)
@@ -82,8 +80,13 @@ with env:
     workspaces = {
         w["name"]: [p["name"] for p in w["projects"]] for w in structure["workspaces"]
     }
-    assert "Voice Agents" in workspaces["Kleva"] and "Voice Agents" not in workspaces["personal"]
-    assert all("Roadmap" in workspaces[w] for w in ("Kleva", "personal", "Side Projects"))
+    assert (
+        "Voice Agents" in workspaces["Kleva"]
+        and "Voice Agents" not in workspaces["personal"]
+    )
+    assert all(
+        "Roadmap" in workspaces[w] for w in ("Kleva", "personal", "Side Projects")
+    )
     assert "Orbit" in workspaces["Side Projects"] and "Orbit" not in workspaces["Kleva"]
     assert "Alpha" in workspaces["Kleva"] and "beta" in workspaces["Kleva"]
     assert workspaces["Empty Space"] == []
@@ -91,9 +94,7 @@ with env:
     # ------------------------------------------------ details only (no rename)
     with testkit.record_writes() as events:
         result = server.update_project(" voice AGENTS ", "  kLEVA ", details="new text")
-    assert not files(env.trap), (
-        "the tool wrote to inbox.INBOX: it has to use INBOX_DIR"
-    )
+    assert not files(env.trap), "the tool wrote to inbox.INBOX: it has to use INBOX_DIR"
     written = list(tmp.glob("*.json"))
     assert len(written) == 1 and files(tmp) == [written[0].name], (
         "ONE order and no leftovers in the inbox"
@@ -142,7 +143,10 @@ with env:
     clear(tmp)
 
     # the new name keeps the user's case (it is not lowercased)
-    assert server.update_project("Home", "personal", name="MiXed Case")["name"] == "MiXed Case"
+    assert (
+        server.update_project("Home", "personal", name="MiXed Case")["name"]
+        == "MiXed Case"
+    )
     clear(tmp)
 
     # case-only rename: the project is not its own duplicate
@@ -192,20 +196,28 @@ with env:
 
     # a free name moves, with the exact destination name
     order = server.update_project("Voice Agents", "Kleva", move_to_workspace="personal")
-    assert set(order) == {"action", "project", "workspace", "move_to_workspace", "id"}, (
-        f"move only: no name and no details keys; got {sorted(order)}"
-    )
+    assert set(order) == {
+        "action",
+        "project",
+        "workspace",
+        "move_to_workspace",
+        "id",
+    }, f"move only: no name and no details keys; got {sorted(order)}"
     assert order["project"] == "Voice Agents" and order["workspace"] == "Kleva"
     assert order["move_to_workspace"] == "personal"
     clear(tmp)
 
     # destination typed with another case/spaces -> Orbit's exact name
-    order = server.update_project("Voice Agents", "Kleva", move_to_workspace="  SIDE projects ")
+    order = server.update_project(
+        "Voice Agents", "Kleva", move_to_workspace="  SIDE projects "
+    )
     assert order["move_to_workspace"] == "Side Projects"
     clear(tmp)
 
     # a workspace with no projects is a valid destination
-    order = server.update_project("Voice Agents", "Kleva", move_to_workspace="empty space")
+    order = server.update_project(
+        "Voice Agents", "Kleva", move_to_workspace="empty space"
+    )
     assert order["move_to_workspace"] == "Empty Space"
     clear(tmp)
 
@@ -223,7 +235,10 @@ with env:
         "Roadmap", "Kleva", name="R", details="d", move_to_workspace="Side Projects"
     )
     assert (order["name"], order["details"], order["move_to_workspace"]) == (
-        "R", "d", "Side Projects")
+        "R",
+        "d",
+        "Side Projects",
+    )
     clear(tmp)
 
     # move + rename to a name that the destination already has: rejected
@@ -248,14 +263,20 @@ with env:
     clear(tmp)
 
     # moving to the SAME workspace is not a move: no move_to_workspace key
-    order = server.update_project("Roadmap", "Kleva", name="Plan", move_to_workspace="kleva")
+    order = server.update_project(
+        "Roadmap", "Kleva", name="Plan", move_to_workspace="kleva"
+    )
     assert "move_to_workspace" not in order and order["name"] == "Plan"
     clear(tmp)
-    order = server.update_project("Roadmap", "Kleva", details="d", move_to_workspace=" KLEVA ")
+    order = server.update_project(
+        "Roadmap", "Kleva", details="d", move_to_workspace=" KLEVA "
+    )
     assert set(order) == {"action", "project", "workspace", "details", "id"}
     clear(tmp)
     # ... so the project is its own non-duplicate (it would collide if it were a move)
-    order = server.update_project("Roadmap", "Kleva", move_to_workspace="Kleva", name="roadmap")
+    order = server.update_project(
+        "Roadmap", "Kleva", move_to_workspace="Kleva", name="roadmap"
+    )
     assert order["name"] == "roadmap" and "move_to_workspace" not in order
     clear(tmp)
     # Documented behaviour: move_to_workspace=<same ws> ALONE is not "nothing to
@@ -283,22 +304,45 @@ with env:
 
     bad_calls = {
         "unknown project": dict(project="Nope", workspace="Kleva", name="X"),
-        "unknown project, details": dict(project="Nope", workspace="Kleva", details="x"),
+        "unknown project, details": dict(
+            project="Nope", workspace="Kleva", details="x"
+        ),
         "empty project": dict(project="", workspace="Kleva", name="X"),
-        "project only in another workspace": dict(project="Voice Agents", workspace="personal", name="X"),
+        "project only in another workspace": dict(
+            project="Voice Agents", workspace="personal", name="X"
+        ),
         "project is a prefix": dict(project="Voice", workspace="Kleva", name="X"),
         "unknown workspace": dict(project="Roadmap", workspace="Nope", name="X"),
         "empty workspace": dict(project="Roadmap", workspace="", name="X"),
         "workspace is a prefix": dict(project="Roadmap", workspace="Kle", name="X"),
-        "Empty Space as source": dict(project="Roadmap", workspace="Empty Space", name="X"),
-        "Empty Space as source, move": dict(project="Roadmap", workspace="Empty Space", move_to_workspace="Kleva"),
+        "Empty Space as source": dict(
+            project="Roadmap", workspace="Empty Space", name="X"
+        ),
+        "Empty Space as source, move": dict(
+            project="Roadmap", workspace="Empty Space", move_to_workspace="Kleva"
+        ),
         "swapped arguments": dict(project="Kleva", workspace="Voice Agents", name="X"),
-        "unknown destination": dict(project="Voice Agents", workspace="Kleva", move_to_workspace="Nowhere"),
-        "empty destination": dict(project="Voice Agents", workspace="Kleva", move_to_workspace=""),
-        "blank destination": dict(project="Voice Agents", workspace="Kleva", move_to_workspace="   "),
-        "destination is a prefix": dict(project="Voice Agents", workspace="Kleva", move_to_workspace="Side"),
-        "destination is a project": dict(project="Voice Agents", workspace="Kleva", move_to_workspace="Home"),
-        "unknown destination + rename": dict(project="Voice Agents", workspace="Kleva", name="Z", move_to_workspace="Nowhere"),
+        "unknown destination": dict(
+            project="Voice Agents", workspace="Kleva", move_to_workspace="Nowhere"
+        ),
+        "empty destination": dict(
+            project="Voice Agents", workspace="Kleva", move_to_workspace=""
+        ),
+        "blank destination": dict(
+            project="Voice Agents", workspace="Kleva", move_to_workspace="   "
+        ),
+        "destination is a prefix": dict(
+            project="Voice Agents", workspace="Kleva", move_to_workspace="Side"
+        ),
+        "destination is a project": dict(
+            project="Voice Agents", workspace="Kleva", move_to_workspace="Home"
+        ),
+        "unknown destination + rename": dict(
+            project="Voice Agents",
+            workspace="Kleva",
+            name="Z",
+            move_to_workspace="Nowhere",
+        ),
         "unknown both": dict(project="Nope", workspace="Nowhere", name="X"),
     }
     for label, kwargs in bad_calls.items():
@@ -354,7 +398,9 @@ with env:
     except ToolError:
         pass
     else:
-        raise AssertionError("a duplicate name through call_tool should raise ToolError")
+        raise AssertionError(
+            "a duplicate name through call_tool should raise ToolError"
+        )
     assert files(tmp) == [], "the rejection through call_tool must not write anything"
 
     # a structure with no workspaces at all

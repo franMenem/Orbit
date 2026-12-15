@@ -1,10 +1,12 @@
 """
 server.py: MCP server that exposes Orbit issues to MCP clients (e.g. Claude).
 
-Six tools: list_issues, get_issue, list_projects, create_issue, update_issue,
-delete_issue.
-Reads come from Orbit's export file; writes leave an order in Orbit's inbox
-(see orbit_api/inbox.py), so they are asynchronous.
+Thirteen tools: list_issues, get_issue, list_projects, list_workspaces,
+create_issue, update_issue, delete_issue, create_project, update_project,
+delete_project, create_workspace, update_workspace, delete_workspace.
+Reads come from Orbit's export files (issues.json and structure.json); writes
+leave an order in Orbit's inbox (see orbit_api/inbox.py), so they are
+asynchronous.
 
 The tool docstrings are the prompts the model reads: edit them with care.
 """
@@ -162,9 +164,7 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
         raise ToolError(f"{code} does not exist. Use list_issues to see the codes")
     if not data:
         raise ToolError("No changes to make. Send at least one field to update")
-    if (
-        (changes.project is None) != (changes.workspace is None)
-    ):
+    if (changes.project is None) != (changes.workspace is None):
         raise ToolError("Project or workspace are missing")
 
     elif (changes.workspace is not None) and (changes.project is not None):
@@ -304,8 +304,15 @@ def delete_project(project: str, workspace: str) -> dict[str, Any]:
     order = {"action": "delete_project", "workspace": ws, "project": pj}
     return inbox.write_to_inbox(order, INBOX_DIR)
 
+
 @mcp.tool()
-def update_project(project: str, workspace: str, name: str | None = None, details: str | None = None, move_to_workspace: str | None = None, ) -> dict[str, Any]:
+def update_project(
+    project: str,
+    workspace: str,
+    name: str | None = None,
+    details: str | None = None,
+    move_to_workspace: str | None = None,
+) -> dict[str, Any]:
     """Rename a project, change its description or move it to another workspace.
 
     It is asynchronous: this leaves an order in Orbit's inbox and Orbit
@@ -364,13 +371,131 @@ def update_project(project: str, workspace: str, name: str | None = None, detail
     return inbox.write_to_inbox(
         {k: v for k, v in order.items() if v is not None}, INBOX_DIR
     )
-    
+
+
 def find_workspace(workspace: str) -> dict[str, Any]:
     structure = inbox.get_structure(inbox.STRUCTURE)
     for ws in structure["workspaces"]:
         if ws["name"].lower().strip() == workspace.strip().lower():
             return ws
     raise ToolError(f"There is no such {workspace} use list_workspaces")
+
+
+@mcp.tool()
+def create_workspace(name: str, details: str = "") -> dict[str, Any]:
+    """Create a new, empty workspace in Orbit.
+
+    A workspace groups projects (and their issues and labels). Use it only
+    when the user asks for a new workspace; to add a project to an existing
+    one, use create_project instead.
+
+    It is asynchronous: this leaves an order in Orbit's inbox and Orbit
+    applies it within seconds (or the next time it is opened). The returned
+    dict is that order with its "id", which becomes the workspace's id.
+
+    - name: name of the new workspace. It cannot be empty, and no other
+      workspace can have the same name (case-insensitive).
+    - details: optional description.
+
+    Fails with an error, without creating anything, if the name is empty or
+    already used.
+    """
+    if not name.strip():
+        raise ToolError("Ask the user for a name")
+    structure = inbox.get_structure(inbox.STRUCTURE)
+    for ws in structure["workspaces"]:
+        if ws["name"].lower().strip() == name.lower().strip():
+            raise ToolError(f"The workspace {name} already exists")
+    order = {"action": "create_workspace", "name": name.strip(), "details": details}
+    return inbox.write_to_inbox(order, INBOX_DIR)
+
+@mcp.tool()
+def update_workspace(workspace: str, name: str | None = None, details: str | None = None) -> dict[str, Any]:
+    """Rename a workspace or change its description.
+
+    It is asynchronous: this leaves an order in Orbit's inbox and Orbit
+    applies it within seconds (or the next time it is opened). The returned
+    dict is that order with its "id".
+
+    - workspace: current name of the workspace. Use list_workspaces to see
+      them.
+    - name: new name. Send it only to rename. It cannot be empty, and no
+      other workspace can already have it (case-insensitive).
+    - details: new description. Send "" to clear it.
+
+    Send at least one of name or details. Before renaming, confirm with the
+    user.
+
+    Fails with an error, without changing anything, if the workspace does
+    not exist, there is nothing to change, or the new name is empty or used
+    by another workspace.
+    """
+    # Not "not name": an empty string is a change to validate, not "nothing".
+    if name is None and details is None:
+        raise ToolError("There is nothing to change. Send name or details")
+    ws = find_workspace(workspace)
+
+    final_name = None
+    if name is not None:
+        final_name = name.strip()
+        if not final_name:
+            raise ToolError("The new name is empty. Ask the user for a name")
+        structure = inbox.get_structure(inbox.STRUCTURE)
+        for other in structure["workspaces"]:
+            if other["name"] == ws["name"]:
+                continue  # the workspace itself (e.g. only changing case)
+            if other["name"].lower().strip() == final_name.lower():
+                raise ToolError(
+                    f'A workspace named "{other["name"]}" already exists. '
+                    "Choose another name."
+                )
+
+    order = {
+        "action": "update_workspace",
+        "workspace": ws["name"],
+        "name": final_name,
+        "details": details,
+    }
+    return inbox.write_to_inbox(
+        {k: v for k, v in order.items() if v is not None}, INBOX_DIR
+    )
+
+@mcp.tool()
+def delete_workspace(workspace: str, force: bool = False) -> dict[str, Any]:
+    """Delete a workspace from Orbit, with ALL its projects, issues and labels.
+
+    This cannot be undone. Before calling it, confirm with the user: show
+    them the workspace and its projects (list_projects) and only call it
+    after they say yes.
+
+    It is asynchronous: this leaves an order in Orbit's inbox and Orbit
+    applies it within seconds (or the next time it is opened). The returned
+    dict is that order with its "id".
+
+    - workspace: name of the workspace. Use list_workspaces to see them.
+    - force: must be true to delete a workspace that still has projects.
+      Send it only after the user confirmed they want to lose them.
+
+    Fails with an error, without deleting anything, if the workspace does
+    not exist, it is the last workspace (Orbit always keeps one), or it has
+    projects and force is not true.
+    """
+    ws = find_workspace(workspace)
+    structure = inbox.get_structure(inbox.STRUCTURE)
+    if len(structure["workspaces"]) == 1:
+        raise ToolError(
+            f'"{ws["name"]}" is the last workspace and Orbit always keeps one. '
+            "Create another workspace first if the user wants to replace it."
+        )
+    if ws["projects"] and not force:
+        names = ", ".join(p["name"] for p in ws["projects"])
+        raise ToolError(
+            f'Workspace "{ws["name"]}" still has {len(ws["projects"])} '
+            f"project(s): {names}. Deleting it also deletes them and all their "
+            "issues. Confirm with the user, then call again with force=true."
+        )
+    order = {"action": "delete_workspace", "workspace": ws["name"], "force": force}
+    return inbox.write_to_inbox(order, INBOX_DIR)
 
 if __name__ == "__main__":
     mcp.run()

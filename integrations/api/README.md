@@ -4,8 +4,8 @@ The `orbit_api` package: everything needed to talk to Orbit through its inbox an
 
 | Module | Role |
 | --- | --- |
-| `inbox.py` | The only module that touches files. Writes orders to the inbox, reads the export. Knows nothing about HTTP; returns `None` when something does not exist. |
-| `models.py` | Pydantic models (`NewIssue`, `Issue`, `IssueUpdate`) and the enums (`IssueStatus`, `IssuePriority`) that mirror Orbit's Swift enums. |
+| `inbox.py` | The only module that touches files. Writes orders to the inbox, reads the export (`issues.json`) and `structure.json` (workspaces and projects). Knows nothing about HTTP; returns `None` when something does not exist. |
+| `models.py` | Pydantic models (`NewIssue`, `Issue`, `IssueUpdate`; `workspace` is required on a new issue) and the enums (`IssueStatus`, `IssuePriority`) that mirror Orbit's Swift enums. |
 | `main.py` | FastAPI app: routes, status codes and `HTTPException`s. |
 | `new_issue.py` | CLI that creates an issue without the server running. |
 
@@ -30,16 +30,18 @@ Interactive docs are at `http://127.0.0.1:8000/docs`.
 | `PATCH` | `/issues/{code}` | Request an update; only the fields sent change (responds 202) |
 | `DELETE` | `/issues/{code}` | Request a deletion (responds 202) |
 
+A new issue requires `workspace` and `project` in the body (a missing `workspace` is a 422). The HTTP API does not check that the project exists in that workspace; the MCP tools do. Orbit no longer creates unknown projects on its own, so create the project first. The API only handles issues: projects and workspaces are managed through the MCP tools.
+
 `PATCH` and `DELETE` answer 202 (Accepted) because Orbit applies the order after the response. `PATCH` with an empty body is a 422 and an unknown code is a 404; neither writes anything. (`pendientes` is Spanish for "pending"; the path is part of the public contract and was kept as is.)
 
 ## CLI
 
 ```sh
-uv run python -m orbit_api.new_issue "Fix login" --project Web --priority 3 \
+uv run python -m orbit_api.new_issue "Fix login" --project Web --workspace Work --priority 3 \
     --due 2026-12-24 --label bug --label api
 ```
 
-Options: `--project` (required), `--details`, `--solution`, `--status`, `--priority`, `--due`, `--label` (repeatable) and `--inbox` (write somewhere other than Orbit's real inbox, used by the tests).
+Options: `--project` and `--workspace` (both required), `--details`, `--solution`, `--status`, `--priority`, `--due`, `--label` (repeatable) and `--inbox` (write somewhere other than Orbit's real inbox, used by the tests).
 
 ## Tests
 

@@ -1,11 +1,11 @@
 # Orbit MCP server
 
-An [MCP](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, ...) list, read, create, update and delete [Orbit](../../Orbit) issues. It is built with the MCP Python SDK (`from mcp.server import MCPServer`, tools declared with `@mcp.tool()`) and reuses the [`orbit_api`](../api) package for all file access.
+An [MCP](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, ...) list, read, create, update and delete [Orbit](../../Orbit) issues, projects and workspaces. It is built with the MCP Python SDK (`from mcp.server import MCPServer`, tools declared with `@mcp.tool()`) and reuses the [`orbit_api`](../api) package for all file access.
 
 ```
 Claude ──MCP (stdio)──► server.py ──► orbit_api.inbox ──► Inbox/*.json ──► Orbit applies them
                             ▲
-                            └─────────── Export/issues.json ◄── Orbit
+                            └── Export/issues.json + structure.json ◄── Orbit
 ```
 
 ## Setup
@@ -30,10 +30,17 @@ Replace `<absolute path to integrations/mcp>` with the real path of this folder 
 | --- | --- |
 | `list_issues` | Returns every issue in Orbit. Read-only. |
 | `get_issue(code)` | Returns one issue by code (case-insensitive); errors if it does not exist. Read-only. |
-| `list_projects` | Returns the distinct project names, to pick an exact project before `create_issue`. Read-only. |
-| `create_issue(issue)` | Leaves an order to create an issue; returns the order with its `id`. |
-| `update_issue(code, changes)` | Leaves an order to change only the fields given; errors if the code is missing or there are no changes. |
+| `list_projects` | Returns the distinct project names. Read-only. |
+| `list_workspaces` | Returns the workspace names, in Orbit's order (from `structure.json`); errors if there are none. Read-only. |
+| `create_issue(issue)` | Leaves an order to create an issue; `workspace` and `project` are required and must exist together (the project has to exist in that workspace). Returns the order with its `id`. |
+| `update_issue(code, changes)` | Leaves an order to change only the fields given; errors if the code is missing or there are no changes. To move it, send `project` AND `workspace`. |
 | `delete_issue(code)` | Leaves an order to delete an issue; errors if the code does not exist. |
+| `create_project(name, workspace, details="")` | Leaves an order to create a project in an existing workspace; errors if the name is empty or the workspace already has it (case-insensitive). |
+| `update_project(project, workspace, name=None, details=None, move_to_workspace=None)` | Renames, changes the description and/or moves a project; errors if there is nothing to change or the final workspace already has that name. |
+| `delete_project(project, workspace)` | Leaves an order to delete a project with all its issues; errors if it does not exist. |
+| `create_workspace(name, details="")` | Leaves an order to create an empty workspace; errors if the name is empty or already used (case-insensitive). |
+| `update_workspace(workspace, name=None, details=None)` | Renames a workspace and/or changes its description; errors if there is nothing to change or another workspace has the name (renaming only the case of its own name is fine). |
+| `delete_workspace(workspace, force=False)` | Leaves an order to delete a workspace with all its projects and issues. A workspace with projects needs `force=true`; the last workspace can never be deleted. |
 
 Writes are asynchronous: Orbit imports the order a few seconds later. The return value is the order (with its `id`), not the final issue.
 
@@ -43,9 +50,11 @@ Writes are asynchronous: Orbit imports the order a few seconds later. The return
 - **The inbox is asynchronous, so write tools return the order id, not the issue code.** Orbit assigns the `code` (e.g. `ORB-31`) only when it imports the order. The tool docstrings say so explicitly: the model must not invent a code, and must get it from `list_issues` afterwards.
 - **Typed return models.** `list_issues` and `get_issue` return `Issue` (Pydantic), so the SDK publishes a structured `outputSchema` and the client gets validated, typed data instead of free text. Inputs (`NewIssue`, `IssueUpdate`) are the same models the HTTP API uses, so validation rules (non-empty title, priority 0-4, status enum) live in one place.
 - **`ToolError` messages guide the model.** Errors include the offending code and point to `list_issues` (for example `ORB-999 does not exist. Use list_issues to see the codes`), so the model can recover on its own. The docstrings also tell it to confirm with the user before update and delete.
-- **The inbox directory is a server constant, never a tool parameter.** `INBOX_DIR` lives in `server.py`; the tools' input schemas only expose `code`, `issue` and `changes`. The model cannot choose where files are written.
+- **The inbox directory is a server constant, never a tool parameter.** `INBOX_DIR` lives in `server.py`; the tools' input schemas never expose a path. The model cannot choose where files are written.
 - **`exclude_unset` for partial updates.** `update_issue` dumps `changes` with `exclude_unset=True`, so only the fields the model actually sent travel in the order. An explicit `due_date: null` is kept and means "clear the date"; omitted fields are left alone.
-- **An unknown project name makes Orbit create a new project in the first workspace,** so the MCP exposes `list_projects` and the `create_issue` docstring requires an exact name.
+- **Names are validated against `structure.json` before any order is written.** Orbit no longer creates unknown projects when an issue arrives, so `create_issue` and `update_issue` (when moving) check that the project exists in the given workspace, and every tool answers with Orbit's exact spelling (matching is trimmed and case-insensitive). A rejected call writes nothing.
+- **Project names are unique per workspace, not globally,** so project tools take the workspace as well. Workspace names are unique globally.
+- **Destructive tools ask for confirmation in their docstrings.** `delete_project` and `delete_workspace` also delete every issue below them; `delete_workspace` refuses a workspace with projects unless `force=true`, and never deletes the last workspace (Orbit always keeps one).
 - **Tests never touch the real inbox.** See below.
 
 ## Tests
@@ -56,10 +65,12 @@ The tests are scripts, not pytest. From `integrations/`:
 for f in mcp/test_*.py; do uv run python "$f"; done
 ```
 
+Run them from `integrations/` (they find the shared kit through their own path, not the current folder).
+
 They are hermetic and never write to Orbit's real folders:
 
 1. The first import of every script is `testkit/orbit_testkit.py`, which installs a write guard: any write (`Path.write_text`, `open(..., "w")`, `os.replace`, `mkdir`, ...) whose resolved target is under `~/Library/Application Support/Orbit` raises `RealOrbitWriteError` immediately, even if the code hardcodes the path.
-2. The tools read a fixture export written to a temp dir (`inbox.EXPORT` is patched to it). The fixture uses `TST-n` codes, so a leaked order could never touch a real issue.
+2. The tools read a fixture export and a fixture `structure.json` written to a temp dir (`inbox.EXPORT` and `inbox.STRUCTURE` are patched to them). The fixture uses `TST-n` codes, so a leaked order could never touch a real issue, and four workspaces (`Kleva`, `personal`, `Side Projects`, `Empty Space`) with repeated and case-different project names.
 3. `server.INBOX_DIR` is pointed at a temp inbox. The "real" constant `inbox.INBOX` is patched to a second temp "trap" dir: if a tool bypasses `INBOX_DIR`, the file lands in the trap and the test fails.
 4. When the script ends (even after a failed assert) the temp dirs are removed, and the real `Inbox/` folder (all entries, not only `*.json`) is checked to be unchanged.
 
@@ -72,3 +83,10 @@ They are hermetic and never write to Orbit's real folders:
 | `test_create_issue.py` | `create_issue`: order content, defaults, atomic write, invalid input writes nothing |
 | `test_update_issue.py` | `update_issue`: only sent fields travel, `due_date: null`, exact enum values, error paths |
 | `test_delete_issue.py` | `delete_issue`: order content, prefix codes, error paths (also through `call_tool`) |
+| `test_list_workspaces.py` | `list_workspaces`: Orbit's order, exact names, no structure file |
+| `test_create_project.py` | `create_project`: exact workspace name, per-workspace uniqueness, blank names, nothing written on error |
+| `test_update_project.py` | `update_project`: rename, details, move, collisions in the final workspace, error paths |
+| `test_delete_project.py` | `delete_project`: exact names, same name in two workspaces, error paths |
+| `test_create_workspace.py` | `create_workspace`: stripped name, `details` default, case-insensitive duplicates, blank names, no `structure.json` |
+| `test_update_workspace.py` | `update_workspace`: rename, details only (including `""`), case-only rename of itself, duplicates, nothing to change |
+| `test_delete_workspace.py` | `delete_workspace`: empty workspace without `force`, projects need `force`, last workspace never deleted |

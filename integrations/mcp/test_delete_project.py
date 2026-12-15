@@ -78,7 +78,9 @@ with env:
     assert len(workspaces) >= 3 and any(not p for p in workspaces.values()), (
         "the fixture needs 3+ workspaces and one with no projects"
     )
-    assert all("Roadmap" in workspaces[w] for w in ("Kleva", "personal", "Side Projects"))
+    assert all(
+        "Roadmap" in workspaces[w] for w in ("Kleva", "personal", "Side Projects")
+    )
     assert "Voice Agents" in workspaces["Kleva"]
     assert "Voice Agents" not in workspaces["personal"], (
         "the fixture needs a name that exists in Kleva only"
@@ -135,7 +137,9 @@ with env:
     clear(tmp)
 
     # Inner spaces are kept: the name has to match as a whole.
-    assert server.delete_project("ALPHA TEAM", "side projects")["project"] == "alpha team"
+    assert (
+        server.delete_project("ALPHA TEAM", "side projects")["project"] == "alpha team"
+    )
     clear(tmp)
 
     # --------------------------------------------------------- rejections

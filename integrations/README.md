@@ -7,7 +7,7 @@ This folder is a [uv workspace](https://docs.astral.sh/uv/concepts/projects/work
 | Member | What it is |
 | --- | --- |
 | [`api/`](api/) | `orbit_api`, an installable package: the file-based bridge to Orbit (`inbox.py`), the Pydantic models, a FastAPI app and a CLI. |
-| [`mcp/`](mcp/) | An [MCP](https://modelcontextprotocol.io) server that exposes Orbit issues as tools (`list_issues`, `get_issue`, `list_projects`, `create_issue`, `update_issue`, `delete_issue`; `list_projects` returns the distinct project names, to pick an exact project before `create_issue`). It imports `orbit_api`. |
+| [`mcp/`](mcp/) | An [MCP](https://modelcontextprotocol.io) server with 13 tools: issues (`list_issues`, `get_issue`, `create_issue`, `update_issue`, `delete_issue`), projects (`list_projects`, `create_project`, `update_project`, `delete_project`) and workspaces (`list_workspaces`, `create_workspace`, `update_workspace`, `delete_workspace`). It imports `orbit_api`. |
 
 ## How it talks to Orbit
 
@@ -25,8 +25,9 @@ Python cannot touch Orbit's database, so both sides exchange files under `~/Libr
 ```
 
 - To create, update or delete an issue, Python writes one JSON file per order into `Inbox/`. The write is atomic (`.tmp` file, then rename) so Orbit never sees a half-written file.
-- An order is either a new issue, or an object with `"action": "update"` / `"action": "delete"` plus the issue `code`.
-- Reads come from `Export/issues.json`, which only Orbit writes.
+- An order is either a new issue, or an object with an `"action"` (`update`, `delete`, `create_project`, `update_project`, `delete_project`, `create_workspace`, `update_workspace`, `delete_workspace`) plus what it applies to (the issue `code`, or the project / workspace names).
+- Every issue belongs to a project, and every project to a workspace, so creating an issue requires a `workspace` (API body field, CLI `--workspace`). Project names are unique per workspace (case-insensitive); the same name can exist in two workspaces. A project that does not exist is no longer created automatically: create it first.
+- Reads come from `Export/issues.json` (all issues) and `Export/structure.json` (workspaces and their projects), which only Orbit writes. The MCP tools use `structure.json` to validate workspace and project names before leaving an order.
 - Because Orbit applies orders after the fact, writes are asynchronous: a new issue gets its `code` (e.g. `ORB-31`) only when Orbit imports it.
 
 ## Layout
@@ -44,7 +45,7 @@ integrations/
 │   │   └── new_issue.py    # CLI to create an issue
 │   └── test_*.py           # script-style tests
 ├── testkit/
-│   └── orbit_testkit.py    # shared by the tests: write guard + fixture export
+│   └── orbit_testkit.py    # shared by the tests: write guard + fixture export and structure.json
 └── mcp/
     ├── pyproject.toml      # package `orbit-mcp`, depends on `orbit-api`
     ├── server.py           # the MCP server
@@ -71,7 +72,7 @@ All commands run from `integrations/`.
 cd api && uv run fastapi dev orbit_api/main.py
 
 # CLI: leave an order to create an issue
-uv run python -m orbit_api.new_issue "Fix login" --project Web --priority 3 --label bug
+uv run python -m orbit_api.new_issue "Fix login" --project Web --workspace Work --priority 3 --label bug
 
 # MCP server (see mcp/README.md)
 uv run --directory mcp mcp run server.py
@@ -85,5 +86,5 @@ The tests are plain scripts, not pytest. Each one prints an `OK` line and fails 
 for f in api/test_*.py mcp/test_*.py; do uv run python "$f"; done
 ```
 
-- Every test is hermetic: it reads a fixture export (`TST-n` codes, never Orbit's real ones) and writes to temporary folders, so none of them needs Orbit's export or touches Orbit's real folders.
+- Every test is hermetic: it reads a fixture export and a fixture `structure.json` (workspaces `Kleva`, `personal`, `Side Projects` and `Empty Space`; `TST-n` codes, never Orbit's real ones) and writes to temporary folders, so none of them needs Orbit's export or touches Orbit's real folders.
 - Each script first imports the shared helper [`testkit/orbit_testkit.py`](testkit/orbit_testkit.py), which installs a **write guard**: any write whose target is under `~/Library/Application Support/Orbit` raises `RealOrbitWriteError` before anything is written (see [`mcp/README.md`](mcp/README.md#tests)). `api/test_guard.py` tests the guard itself against a temporary folder.
