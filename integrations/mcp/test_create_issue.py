@@ -53,7 +53,13 @@ with env:
     for f in tmp.glob("*.json"):
         f.unlink()  # clean up so the rest of the test starts from zero
 
-    new = NewIssue(title="Test create", project="QA", workspace="Kleva", priority=3, labels=["test"])
+    new = NewIssue(
+        title="Test create",
+        project="QA",
+        workspace="Kleva",
+        priority=3,
+        labels=["test"],
+    )
     with testkit.record_writes() as events:
         result = server.create_issue(new)
 
@@ -99,7 +105,13 @@ with env:
     for status in IssueStatus:
         for priority in IssuePriority:
             server.create_issue(
-                NewIssue(title="T", project="QA", workspace="Kleva", status=status, priority=priority)
+                NewIssue(
+                    title="T",
+                    project="QA",
+                    workspace="Kleva",
+                    status=status,
+                    priority=priority,
+                )
             )
     seen = {
         (o["status"], o["priority"])
@@ -116,11 +128,36 @@ with env:
         "missing title": {"project": "QA", "workspace": "Kleva"},
         "missing workspace": {"title": "T", "project": "QA"},
         "null workspace": {"title": "T", "project": "QA", "workspace": None},
-        "priority 9": {"title": "T", "project": "QA", "workspace": "Kleva", "priority": 9},
-        "bad status": {"title": "T", "project": "QA", "workspace": "Kleva", "status": "super-urgent"},
-        "canceled spelling": {"title": "T", "project": "QA", "workspace": "Kleva", "status": "canceled"},
-        "bad date": {"title": "T", "project": "QA", "workspace": "Kleva", "due_date": "tomorrow"},
-        "labels as text": {"title": "T", "project": "QA", "workspace": "Kleva", "labels": "bug"},
+        "priority 9": {
+            "title": "T",
+            "project": "QA",
+            "workspace": "Kleva",
+            "priority": 9,
+        },
+        "bad status": {
+            "title": "T",
+            "project": "QA",
+            "workspace": "Kleva",
+            "status": "super-urgent",
+        },
+        "canceled spelling": {
+            "title": "T",
+            "project": "QA",
+            "workspace": "Kleva",
+            "status": "canceled",
+        },
+        "bad date": {
+            "title": "T",
+            "project": "QA",
+            "workspace": "Kleva",
+            "due_date": "tomorrow",
+        },
+        "labels as text": {
+            "title": "T",
+            "project": "QA",
+            "workspace": "Kleva",
+            "labels": "bug",
+        },
     }
     for name, issue in invalid.items():
         try:
@@ -138,14 +175,18 @@ with env:
     # about the input, not about the plumbing).
     asyncio.run(
         server.mcp.call_tool(
-            "create_issue", {"issue": {"title": "Via SDK", "project": "QA", "workspace": "Kleva"}}
+            "create_issue",
+            {"issue": {"title": "Via SDK", "project": "QA", "workspace": "Kleva"}},
         )
     )
     assert len(files(tmp)) == 1
 
     # ------------------- workspace and project are validated against structure.json
     def read_orders():
-        return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(tmp.glob("*.json"))]
+        return [
+            json.loads(f.read_text(encoding="utf-8"))
+            for f in sorted(tmp.glob("*.json"))
+        ]
 
     def clear():
         for f in tmp.glob("*.json"):
@@ -165,7 +206,9 @@ with env:
         except ToolError as err:
             message = str(err)
         else:
-            raise AssertionError(f"({workspace!r}, {project!r}) should have raised ToolError")
+            raise AssertionError(
+                f"({workspace!r}, {project!r}) should have raised ToolError"
+            )
         assert files(tmp) == [], f"({workspace!r}, {project!r}): nothing may be written"
         for word in words:
             assert word in message, f"the error should mention {word!r}: {message!r}"
@@ -194,7 +237,11 @@ with env:
     # Every (workspace, project) of the structure resolves to itself.
     for w in structure["workspaces"]:
         for p in w["projects"]:
-            server.create_issue(NewIssue(title="All", project=p["name"].upper(), workspace=w["name"].lower()))
+            server.create_issue(
+                NewIssue(
+                    title="All", project=p["name"].upper(), workspace=w["name"].lower()
+                )
+            )
             (order,) = read_orders()
             assert (order["workspace"], order["project"]) == (w["name"], p["name"])
             clear()
@@ -202,7 +249,9 @@ with env:
     # The same project name resolves inside the workspace that was asked for.
     server.create_issue(NewIssue(title="R1", project="roadmap", workspace="personal"))
     server.create_issue(NewIssue(title="R2", project="roadmap", workspace="kleva"))
-    server.create_issue(NewIssue(title="R3", project="ROADMAP", workspace="side projects"))
+    server.create_issue(
+        NewIssue(title="R3", project="ROADMAP", workspace="side projects")
+    )
     by_title = {o["title"]: (o["workspace"], o["project"]) for o in read_orders()}
     assert by_title == {
         "R1": ("personal", "Roadmap"),
@@ -212,7 +261,9 @@ with env:
     clear()
 
     # The result the tool returns carries the exact names too.
-    result = server.create_issue(NewIssue(title="Ret", project="roadmap", workspace=" kleva "))
+    result = server.create_issue(
+        NewIssue(title="Ret", project="roadmap", workspace=" kleva ")
+    )
     assert (result["workspace"], result["project"]) == ("Kleva", "Roadmap")
     clear()
 
@@ -238,7 +289,9 @@ with env:
         except ToolError:
             pass
         else:
-            raise AssertionError(f"direct call ({ws_in!r}, {pj_in!r}) should raise ToolError")
+            raise AssertionError(
+                f"direct call ({ws_in!r}, {pj_in!r}) should raise ToolError"
+            )
         assert files(tmp) == []
 
     # A valid and an invalid call through the SDK, exactly as Claude does it.

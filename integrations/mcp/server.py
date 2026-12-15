@@ -97,7 +97,7 @@ def create_issue(issue: NewIssue) -> dict[str, Any]:
     workspace, project = find_project(issue.workspace, issue.project)
     issue.workspace = workspace
     issue.project = project
-    
+
     return inbox.save_new_issue(issue, INBOX_DIR)
 
 
@@ -144,10 +144,16 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
     Update-only: it does not create or delete any issue.
 
     - code: the issue code, for example "ORB-7". Case-insensitive.
-    - changes: only the fields that change (title, project, details,
-      status, priority, due_date, solution, labels). The ones you do not
-      send stay as they are. To remove the due date, send
+    - changes: only the fields that change (title, project, workspace,
+      details, status, priority, due_date, solution, labels). The ones you
+      do not send stay as they are. To remove the due date, send
       due_date: null.
+
+    To move the issue to another project, send project AND workspace
+    together (the same project name can exist in several workspaces); look
+    them up with list_workspaces and list_projects. Sending only one of the
+    two, or a project that does not exist in that workspace, returns an
+    error and updates nothing.
     """
     # exclude_unset=True: only what the model really sent travels in the order;
     # an explicit due_date: null is kept (it means "clear the date").
@@ -156,6 +162,16 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
         raise ToolError(f"{code} does not exist. Use list_issues to see the codes")
     if not data:
         raise ToolError("No changes to make. Send at least one field to update")
+    if (
+        (changes.project is None) != (changes.workspace is None)
+    ):
+        raise ToolError("Project or workspace are missing")
+
+    elif (changes.workspace is not None) and (changes.project is not None):
+        ws, pjt = find_project(changes.workspace, changes.project)
+        data["workspace"] = ws
+        data["project"] = pjt
+
     return inbox.update_issue(code, data, inbox.EXPORT, INBOX_DIR)
 
 
@@ -245,6 +261,7 @@ def list_workspaces() -> list[str]:
 
     return results
 
+
 def find_project(workspace: str, project: str) -> tuple[str, str]:
     """Return (workspace, project) with their exact names in Orbit.
 
@@ -261,6 +278,99 @@ def find_project(workspace: str, project: str) -> tuple[str, str]:
                     return ws["name"], pjt["name"]
             raise ToolError(f"there is no {project} in this the workspace {workspace}")
     raise ToolError(f"there is no {workspace} with that name")
+
+
+@mcp.tool()
+def delete_project(project: str, workspace: str) -> dict[str, Any]:
+    """Delete a project from Orbit, together with ALL of its issues.
+
+    This cannot be undone: the project and every issue in it disappear.
+    Before calling it, confirm with the user: show them the project, its
+    workspace and how many issues it has (list_issues shows the issues of
+    each project), and only call it after they say yes.
+
+    It is asynchronous: this leaves an order in Orbit's inbox and Orbit
+    applies it within seconds (or the next time it is opened). The returned
+    dict is that order with its "id".
+
+    - project: name of the project, as list_projects shows it.
+    - workspace: name of its workspace (the same project name can exist in
+      several workspaces). Use list_workspaces to see them.
+
+    Fails with an error, without deleting anything, if the workspace does
+    not exist or has no project with that name.
+    """
+    ws, pj = find_project(workspace, project)
+    order = {"action": "delete_project", "workspace": ws, "project": pj}
+    return inbox.write_to_inbox(order, INBOX_DIR)
+
+@mcp.tool()
+def update_project(project: str, workspace: str, name: str | None = None, details: str | None = None, move_to_workspace: str | None = None, ) -> dict[str, Any]:
+    """Rename a project, change its description or move it to another workspace.
+
+    It is asynchronous: this leaves an order in Orbit's inbox and Orbit
+    applies it within seconds (or the next time it is opened). The returned
+    dict is that order with its "id".
+
+    - project: current name of the project, as list_projects shows it.
+    - workspace: workspace where the project is now (the same project name
+      can exist in several workspaces). Use list_workspaces to see them.
+    - name: new name. Send it only to rename. It cannot be empty.
+    - details: new description. Send "" to clear it.
+    - move_to_workspace: name of the workspace to move the project to, with
+      all its issues. Send it only to move.
+
+    Send at least one of name, details or move_to_workspace. Renaming does
+    not change the codes of existing issues; only new issues use the new
+    name's first three letters. Before moving or renaming, confirm with the
+    user.
+
+    Fails with an error, without changing anything, if the project or a
+    workspace does not exist, the new name is empty, or the workspace where
+    the project ends up already has another project with that name.
+    """
+    ws, pjt = find_project(workspace, project)
+    final_name = pjt
+    final_ws = find_workspace(ws)
+    if name is None and details is None and move_to_workspace is None:
+        raise ToolError("There is nothing to change")
+    if move_to_workspace is not None:
+        final_ws = find_workspace(move_to_workspace)
+    if name is not None:
+        final_name = name.strip()
+        if not final_name:
+            raise ToolError("The new name is empty. Ask the user for a name")
+    # Moving to the workspace it is already in is not a move.
+    moving = final_ws["name"] != ws
+    for pjts in final_ws["projects"]:
+        # The project itself is not a duplicate (e.g. only changing details,
+        # or only changing the case of its name), unless it is being moved.
+        if pjts["name"] == pjt and not moving:
+            continue
+        if pjts["name"].lower().strip() == final_name.lower():
+            raise ToolError(
+                f'Workspace "{final_ws["name"]}" already has a project named '
+                f'"{pjts["name"]}". Choose another name.'
+            )
+
+    order = {
+        "action": "update_project",
+        "project": pjt,
+        "workspace": ws,
+        "name": final_name if name is not None else None,
+        "details": details,
+        "move_to_workspace": final_ws["name"] if moving else None,
+    }
+    return inbox.write_to_inbox(
+        {k: v for k, v in order.items() if v is not None}, INBOX_DIR
+    )
+    
+def find_workspace(workspace: str) -> dict[str, Any]:
+    structure = inbox.get_structure(inbox.STRUCTURE)
+    for ws in structure["workspaces"]:
+        if ws["name"].lower().strip() == workspace.strip().lower():
+            return ws
+    raise ToolError(f"There is no such {workspace} use list_workspaces")
 
 if __name__ == "__main__":
     mcp.run()

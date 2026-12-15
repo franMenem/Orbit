@@ -42,7 +42,9 @@ def new_inbox_dir():
 
 
 def test_returns_the_issue_with_an_id():
-    data = save_new_issue(NewIssue(title="A", project="P", workspace="W"), new_inbox_dir())
+    data = save_new_issue(
+        NewIssue(title="A", project="P", workspace="W"), new_inbox_dir()
+    )
     assert data["title"] == "A"
     assert data["status"] == "backlog"
     assert len(data["id"]) == 36
@@ -69,7 +71,9 @@ def test_workspace_is_required_and_travels():
 
 def test_writes_json_with_date_and_non_ascii_characters():
     inbox_dir = new_inbox_dir()
-    issue = NewIssue(title="Café setup", project="P", workspace="W", due_date="2026-11-10")
+    issue = NewIssue(
+        title="Café setup", project="P", workspace="W", due_date="2026-11-10"
+    )
     data = save_new_issue(issue, inbox_dir)
     text = (inbox_dir / f"{data['id']}.json").read_text(encoding="utf-8")
     assert json.loads(text) == data
@@ -99,7 +103,9 @@ def test_write_is_atomic_tmp_then_rename():
     """
     inbox_dir = new_inbox_dir()
     with testkit.record_writes() as events:
-        data = save_new_issue(NewIssue(title="Atomic", project="P", workspace="W"), inbox_dir)
+        data = save_new_issue(
+            NewIssue(title="Atomic", project="P", workspace="W"), inbox_dir
+        )
     final = os.path.realpath(inbox_dir / f"{data['id']}.json").casefold()
     temp = os.path.realpath(inbox_dir / f"{data['id']}.tmp").casefold()
 
@@ -147,7 +153,13 @@ def test_issue_with_every_status_and_priority_is_written_exactly():
     for status in IssueStatus:
         for priority in IssuePriority:
             data = save_new_issue(
-                NewIssue(title="T", project="P", workspace="W", status=status, priority=priority),
+                NewIssue(
+                    title="T",
+                    project="P",
+                    workspace="W",
+                    status=status,
+                    priority=priority,
+                ),
                 inbox_dir,
             )
             on_disk = json.loads(
@@ -161,7 +173,9 @@ def test_issue_with_every_status_and_priority_is_written_exactly():
 
 def test_get_pending_orders_reads_only_top_level_json():
     inbox_dir = new_inbox_dir()
-    data = save_new_issue(NewIssue(title="Pending", project="P", workspace="W"), inbox_dir)
+    data = save_new_issue(
+        NewIssue(title="Pending", project="P", workspace="W"), inbox_dir
+    )
     # What Orbit leaves around: a Failed/ folder with a .json it could not
     # apply, and a half-written .tmp. Neither is a pending order.
     (inbox_dir / "Failed").mkdir()

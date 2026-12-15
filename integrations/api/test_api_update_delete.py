@@ -232,7 +232,9 @@ def test_delete_partial_code_gives_404_and_writes_nothing():
 
 def test_post_is_unchanged():
     prepare()
-    data = client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"}).json()
+    data = client.post(
+        "/issues", json={"title": "A", "project": "P", "workspace": "W"}
+    ).json()
     assert "action" not in data
     assert read_command(data) == data
 

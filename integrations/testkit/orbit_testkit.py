@@ -328,7 +328,8 @@ def fixture_structure():
 # The two fixtures have to agree: every issue's project exists in the issue's
 # workspace (Orbit exports the project's workspace name on every issue).
 _PROJECTS_BY_WORKSPACE = {
-    w["name"]: {p["name"] for p in w["projects"]} for w in FIXTURE_STRUCTURE["workspaces"]
+    w["name"]: {p["name"] for p in w["projects"]}
+    for w in FIXTURE_STRUCTURE["workspaces"]
 }
 for _row in FIXTURE_ISSUES:
     assert _row["project"] in _PROJECTS_BY_WORKSPACE.get(_row["workspace"], ()), (

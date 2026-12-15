@@ -115,7 +115,19 @@ def test_full_issue():
 
 def test_invalid_priority_returns_1_and_writes_nothing():
     inbox_dir = env.new_dir()
-    code = main(["X", "--project", "P", "--workspace", "W", "--priority", "9", "--inbox", str(inbox_dir)])
+    code = main(
+        [
+            "X",
+            "--project",
+            "P",
+            "--workspace",
+            "W",
+            "--priority",
+            "9",
+            "--inbox",
+            str(inbox_dir),
+        ]
+    )
     assert code == 1
     assert list(inbox_dir.glob("*.json")) == []
 
@@ -140,7 +152,9 @@ def test_invalid_status_returns_1():
 
 def test_empty_title_returns_1():
     inbox_dir = env.new_dir()
-    assert main(["", "--project", "P", "--workspace", "W", "--inbox", str(inbox_dir)]) == 1
+    assert (
+        main(["", "--project", "P", "--workspace", "W", "--inbox", str(inbox_dir)]) == 1
+    )
 
 
 def test_missing_project_makes_argparse_exit():
@@ -166,7 +180,10 @@ def test_missing_workspace_makes_argparse_exit_and_writes_nothing():
 def test_inbox_option_is_honoured_not_the_default():
     """With --inbox the order lands THERE and nowhere else (the trap stays empty)."""
     inbox_dir = env.new_dir()
-    assert main(["X", "--project", "P", "--workspace", "W", "--inbox", str(inbox_dir)]) == 0
+    assert (
+        main(["X", "--project", "P", "--workspace", "W", "--inbox", str(inbox_dir)])
+        == 0
+    )
     assert len(list(inbox_dir.glob("*.json"))) == 1
     assert env.trap_entries() == [], "the CLI ignored --inbox and used the default"
 

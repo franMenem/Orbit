@@ -78,11 +78,11 @@ with env:
     for f in tmp.glob("*.json"):
         f.unlink()
 
-    # 2b) workspace is optional in the changes and, when sent, travels as is.
-    server.update_issue(target, IssueUpdate(workspace="Kleva"))
+    # 2b) project and workspace travel together, with Orbit's exact names.
+    server.update_issue(target, IssueUpdate(project="roadmap", workspace="kleva"))
     [order] = orders(tmp)
-    assert order["workspace"] == "Kleva"
-    assert set(order) == {"id", "action", "code", "workspace"}
+    assert (order["workspace"], order["project"]) == ("Kleva", "Roadmap")
+    assert set(order) == {"id", "action", "code", "workspace", "project"}
     for f in tmp.glob("*.json"):
         f.unlink()
 
@@ -135,5 +135,128 @@ with env:
                 f"update_issue with {changes} should have raised ToolError"
             )
         assert not list(tmp.iterdir()), "on invalid input it must not write anything"
+
+    # 7) Moving an issue: project and workspace validated together.
+    def clear():
+        for f in tmp.glob("*.json"):
+            f.unlink()
+
+    def via_sdk(changes):
+        return asyncio.run(
+            server.mcp.call_tool("update_issue", {"code": target, "changes": changes})
+        )
+
+    def rejected(changes, via=None):
+        try:
+            if via:
+                via(changes)
+            else:
+                server.update_issue(target, IssueUpdate(**changes))
+        except ToolError:
+            pass
+        else:
+            raise AssertionError(f"{changes} should have raised ToolError")
+        assert not list(tmp.iterdir()), f"{changes}: nothing may be written"
+
+    # 7a) Updates that do not move the issue need neither project nor workspace.
+    for changes, key in (
+        ({"status": "done"}, "status"),
+        ({"title": "New title"}, "title"),
+        ({"due_date": None}, "due_date"),
+    ):
+        server.update_issue(target, IssueUpdate(**changes))
+        [order] = orders(tmp)
+        assert set(order) == {"id", "action", "code", key}, sorted(order)
+        assert "project" not in order and "workspace" not in order
+        clear()
+
+    # 7b) Only one of the two: error, nothing written.
+    rejected({"project": "Roadmap"})
+    rejected({"workspace": "Kleva"})
+    rejected({"project": "Roadmap", "status": "done"})
+    rejected({"workspace": "Kleva", "status": "done"})
+
+    # 7c) Both given: Orbit's exact names, whatever case/spaces were sent.
+    for ws_in, pj_in, ws_out, pj_out in [
+        (" kleva ", "roadmap", "Kleva", "Roadmap"),
+        ("KLEVA", "  VOICE AGENTS", "Kleva", "Voice Agents"),
+        ("PERSONAL", "Qa", "personal", "qa"),
+        ("\tside projects\n", " ORBIT ", "Side Projects", "Orbit"),
+        ("kleva", "BETA", "Kleva", "beta"),
+        ("Personal", "beta", "personal", "Beta"),
+    ]:
+        server.update_issue(target, IssueUpdate(project=pj_in, workspace=ws_in))
+        [order] = orders(tmp)
+        assert (order["workspace"], order["project"]) == (ws_out, pj_out), (
+            f"({ws_in!r}, {pj_in!r}) should travel as ({ws_out!r}, {pj_out!r}), "
+            f"got ({order['workspace']!r}, {order['project']!r})"
+        )
+        assert order["code"] == target and order["action"] == "update"
+        clear()
+
+    # 7d) The same project name resolves inside the workspace that was asked for.
+    for ws_in, ws_out in (
+        ("personal", "personal"),
+        ("kleva", "Kleva"),
+        ("SIDE PROJECTS", "Side Projects"),
+    ):
+        server.update_issue(target, IssueUpdate(project="roadmap", workspace=ws_in))
+        [order] = orders(tmp)
+        assert (order["workspace"], order["project"]) == (ws_out, "Roadmap")
+        clear()
+
+    # 7e) Project of another workspace, unknown workspace/project, empty workspace.
+    rejected({"project": "Orbit", "workspace": "Kleva"})  # only in Side Projects
+    rejected({"project": "Home", "workspace": "Kleva"})  # only in personal
+    rejected({"project": "Roadmap", "workspace": "Nowhere"})
+    rejected({"project": "Nope", "workspace": "Kleva"})
+    rejected({"project": "Roadmap", "workspace": "Empty Space"})
+    rejected({"project": "Roadmap", "workspace": "  "})
+    rejected({"project": "", "workspace": "Kleva"})
+
+    # 7f) Other fields sent with a move travel unchanged.
+    server.update_issue(
+        target,
+        IssueUpdate(
+            project="roadmap",
+            workspace="personal",
+            status="inProgress",
+            priority=3,
+            title="Moved",
+            details="why",
+            due_date=None,
+        ),
+    )
+    [order] = orders(tmp)
+    assert order["status"] == "inProgress" and order["priority"] == 3
+    assert order["title"] == "Moved" and order["details"] == "why"
+    assert order["due_date"] is None
+    assert (order["workspace"], order["project"]) == ("personal", "Roadmap")
+    assert set(order) == {
+        "id",
+        "action",
+        "code",
+        "project",
+        "workspace",
+        "status",
+        "priority",
+        "title",
+        "details",
+        "due_date",
+    }, sorted(order)
+    clear()
+
+    # 7g) Through the SDK, as Claude calls it.
+    via_sdk({"project": " roadmap", "workspace": "PERSONAL"})
+    [order] = orders(tmp)
+    assert (order["workspace"], order["project"]) == ("personal", "Roadmap")
+    assert set(order) == {"id", "action", "code", "project", "workspace"}
+    clear()
+    rejected({"project": "Roadmap"}, via=via_sdk)
+    rejected({"project": "Orbit", "workspace": "Kleva"}, via=via_sdk)
+    via_sdk({"status": "done"})
+    [order] = orders(tmp)
+    assert set(order) == {"id", "action", "code", "status"}, sorted(order)
+    clear()
     assert env.trap_entries() == []
 print("Tool update_issue OK")
