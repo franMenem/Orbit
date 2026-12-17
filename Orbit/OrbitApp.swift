@@ -86,6 +86,8 @@ struct ThemeSettingsView: View {
                 }
             }
             .pickerStyle(.inline)
+
+            NotificationSettingsView()
         }
         .padding(20)
         .frame(width: 320)

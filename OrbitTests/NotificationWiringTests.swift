@@ -224,6 +224,24 @@ struct NotificationWiringTests {
         #expect(await center.addedIDs.isEmpty)   // not authorized yet: nothing is scheduled
     }
 
+    @Test func explicitPermissionRequestWorksAfterTheAutomaticOne() async throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let center = FakeNotificationCenter()
+        await center.setAuth(.notDetermined)
+        await center.setHangAuthorizationRequest(true)
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults(), debounce: .seconds(600))
+        _ = try makeTodo(in: context)
+        coordinator.start(context: context)
+        let automatic = await waitUntil { await center.authorizationRequests == 1 }
+        #expect(automatic)
+
+        coordinator.requestPermission()   // the user clicks "Allow Notifications"
+
+        let explicit = await waitUntil { await center.authorizationRequests == 2 }
+        #expect(explicit)
+    }
+
     @Test func finalRecalculationSavesFirst() async throws {
         let (container, context) = try makeStore()
         defer { withExtendedLifetime(container) {} }

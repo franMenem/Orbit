@@ -115,9 +115,11 @@ final class NotificationCoordinator {
         authorization = await center.authorization()
     }
 
-    /// Fire and forget: nothing ever waits for the system prompt.
+    /// Fire and forget: nothing ever waits for the system prompt. Always issues a
+    /// request, so an explicit click works even after the automatic one; the
+    /// automatic path guards itself with `permissionRequested`.
     func requestPermission() {
-        guard let center, !permissionRequested else { return }
+        guard let center else { return }
         permissionRequested = true
         Task { [weak self] in
             _ = await center.requestAuthorization()
@@ -165,7 +167,7 @@ final class NotificationCoordinator {
     private func requestPermissionIfNeeded() async {
         guard !permissionRequested else { return }
         await refreshAuthorization()
-        guard authorization == .notDetermined, let input = currentInput() else { return }
+        guard !permissionRequested, authorization == .notDetermined, let input = currentInput() else { return }
         let wouldSchedule = !NotificationPlanner.plan(
             issues: input.issues, now: .now, calendar: .current, toggles: input.toggles
         ).isEmpty
