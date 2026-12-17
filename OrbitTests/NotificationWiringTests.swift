@@ -185,7 +185,7 @@ struct NotificationWiringTests {
         defer { withExtendedLifetime(container) {} }
         let center = FakeNotificationCenter()
         let defaults = makeDefaults()
-        let coordinator = NotificationCoordinator(center: center, defaults: defaults)
+        let coordinator = NotificationCoordinator(center: center, defaults: defaults, debounce: .seconds(600))
         _ = try makeTodo(in: context)
         coordinator.start(context: context)
         let appeared = await waitUntil { await center.pendingSorted().map(\.id).contains("orbit.summary") }
@@ -206,7 +206,7 @@ struct NotificationWiringTests {
         let center = FakeNotificationCenter()
         await center.setAuth(.notDetermined)
         await center.setHangAuthorizationRequest(true)
-        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults())
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults(), debounce: .seconds(600))
         _ = try makeTodo(in: context)
 
         coordinator.start(context: context)
@@ -215,18 +215,20 @@ struct NotificationWiringTests {
 
         coordinator.settingsChanged()   // a second recalculation
         let clock = ContinuousClock()
-        let elapsed = await clock.measure { await coordinator.finalRecalculation() }
+        // A timeout far above the bound: only a truly independent request passes.
+        let elapsed = await clock.measure { await coordinator.finalRecalculation(timeout: .seconds(10)) }
         try await Task.sleep(for: .milliseconds(300))
 
-        #expect(elapsed < .milliseconds(2500))
+        #expect(elapsed < .seconds(1))
         #expect(await center.authorizationRequests == 1)
+        #expect(await center.addedIDs.isEmpty)   // not authorized yet: nothing is scheduled
     }
 
     @Test func finalRecalculationSavesFirst() async throws {
         let (container, context) = try makeStore()
         defer { withExtendedLifetime(container) {} }
         let center = FakeNotificationCenter()
-        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults())
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults(), debounce: .seconds(600))
         let due = Calendar.current.date(byAdding: .day, value: 5, to: .now)
         let issue = try makeTodo(in: context, due: due)
         coordinator.start(context: context)
@@ -247,7 +249,7 @@ struct NotificationWiringTests {
         defer { withExtendedLifetime(container) {} }
         let center = FakeNotificationCenter()
         await center.setAddDelay(.seconds(5))
-        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults())
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults(), debounce: .seconds(600))
         _ = try makeTodo(in: context)
         coordinator.start(context: context)
 
