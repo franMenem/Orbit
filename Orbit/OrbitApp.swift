@@ -6,6 +6,9 @@ import AppKit
 
 @main
 struct OrbitApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(OrbitAppDelegate.self) private var appDelegate
+    #endif
     @State private var appActions = AppActions()
 
     init() {

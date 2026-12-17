@@ -121,6 +121,7 @@ struct RootSplitView: View {
                 }
             }
             InboxSync.shared.startFromUI(context: modelContext)
+            NotificationCoordinator.shared.start(context: modelContext)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, !InboxImporter.isRunningUnderTests { InboxSync.shared.importNow() }

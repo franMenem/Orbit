@@ -52,11 +52,20 @@ struct NotificationWiringTests {
     @Test func collectSkipsIssuesWithoutProject() throws {
         let (container, context) = try makeStore()
         defer { withExtendedLifetime(container) {} }
+        let workspace = Workspace(name: "WS")
+        context.insert(workspace)
+        let project = Project(name: "Alpha")
+        context.insert(project)
+        project.workspace = workspace
+        _ = makeIssue("Attached", code: "ALP-1", in: project, context: context)
         let orphan = Orbit.Issue(title: "Orphan")
+        orphan.code = "ORP-1"
         context.insert(orphan)
         try context.save()
 
-        #expect(IssueFacts.collect(from: context, calendar: .current).isEmpty)
+        let facts = IssueFacts.collect(from: context, calendar: .current)
+
+        #expect(facts.map(\.code) == ["ALP-1"])
     }
 
     @Test func collectUsesLocalDayOfDueDate() throws {
@@ -68,7 +77,8 @@ struct NotificationWiringTests {
         context.insert(project)
         project.workspace = workspace
         let issue = makeIssue("Late", code: "ALP-1", in: project, context: context)
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Argentina/Buenos_Aires")!
         issue.dueDate = calendar.date(from: DateComponents(
             year: 2026, month: 12, day: 19, hour: 23, minute: 30
         ))
@@ -91,8 +101,161 @@ struct NotificationWiringTests {
         try context.save()
 
         issue.status = .done
+        // A ticket that was inserted and never saved.
+        _ = makeIssue("Brand new", code: "ALP-2", in: project, context: context)
 
         let facts = IssueFacts.collect(from: context, calendar: .current)
-        #expect(facts.first?.status == .done)
+        let byCode = Dictionary(uniqueKeysWithValues: facts.map { ($0.code, $0) })
+        #expect(byCode["ALP-1"]?.status == .done)
+        #expect(byCode["ALP-2"]?.title == "Brand new")
+    }
+
+    // MARK: - Coordinator
+
+    private func makeDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "orbit.tests.\(UUID().uuidString)")!
+    }
+
+    /// Polls until `condition` holds or `timeout` passes.
+    private func waitUntil(_ timeout: Duration = .seconds(3),
+                           _ condition: () async -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return await condition()
+    }
+
+    private func makeTodo(in context: ModelContext, due: Date? = nil) throws -> Orbit.Issue {
+        let workspace = Workspace(name: "WS")
+        context.insert(workspace)
+        let project = Project(name: "Alpha")
+        context.insert(project)
+        project.workspace = workspace
+        let issue = makeIssue("Task", code: "ALP-1", in: project, context: context)
+        issue.status = .todo
+        issue.dueDate = due
+        try context.save()
+        return issue
+    }
+
+    @Test func sharedCoordinatorHasNoCenterUnderTests() {
+        #expect(NotificationCoordinator.shared.isActive == false)
+    }
+
+    @Test func startWithoutCenterRegistersNothing() async throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let coordinator = NotificationCoordinator(center: nil, defaults: makeDefaults())
+
+        coordinator.start(context: context)
+        _ = try makeTodo(in: context)
+        try await Task.sleep(for: .milliseconds(1200))
+
+        #expect(coordinator.isActive == false)
+    }
+
+    @Test func togglesDefaultToTrue() {
+        let toggles = NotificationPrefs.toggles(makeDefaults())
+        #expect(toggles == NotificationToggles(summary: true, due: true))
+    }
+
+    @Test func saveTriggersRecalculation() async throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let center = FakeNotificationCenter()
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults())
+        let issue = try makeTodo(in: context)
+
+        coordinator.start(context: context)
+        let appeared = await waitUntil { await center.pendingSorted().map(\.id).contains("orbit.summary") }
+        #expect(appeared)
+
+        issue.status = .done
+        try context.save()
+        let gone = await waitUntil(.milliseconds(3000)) {
+            await center.pendingSorted().map(\.id).contains("orbit.summary") == false
+        }
+        #expect(gone)
+    }
+
+    @Test func settingsChangedRecalculates() async throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let center = FakeNotificationCenter()
+        let defaults = makeDefaults()
+        let coordinator = NotificationCoordinator(center: center, defaults: defaults)
+        _ = try makeTodo(in: context)
+        coordinator.start(context: context)
+        let appeared = await waitUntil { await center.pendingSorted().map(\.id).contains("orbit.summary") }
+        #expect(appeared)
+
+        defaults.set(false, forKey: NotificationPrefs.summaryKey)
+        coordinator.settingsChanged()
+
+        let gone = await waitUntil {
+            await center.pendingSorted().map(\.id).contains("orbit.summary") == false
+        }
+        #expect(gone)
+    }
+
+    @Test func undeterminedPermissionIsRequestedOnceAndNotAwaited() async throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let center = FakeNotificationCenter()
+        await center.setAuth(.notDetermined)
+        await center.setHangAuthorizationRequest(true)
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults())
+        _ = try makeTodo(in: context)
+
+        coordinator.start(context: context)
+        let requested = await waitUntil { await center.authorizationRequests == 1 }
+        #expect(requested)
+
+        coordinator.settingsChanged()   // a second recalculation
+        let clock = ContinuousClock()
+        let elapsed = await clock.measure { await coordinator.finalRecalculation() }
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(elapsed < .milliseconds(2500))
+        #expect(await center.authorizationRequests == 1)
+    }
+
+    @Test func finalRecalculationSavesFirst() async throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let center = FakeNotificationCenter()
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults())
+        let due = Calendar.current.date(byAdding: .day, value: 5, to: .now)
+        let issue = try makeTodo(in: context, due: due)
+        coordinator.start(context: context)
+        let ticketID = issue.id.uuidString
+        let hasDueNotices = { await center.pendingSorted().contains { $0.id.contains(ticketID) } }
+        let appeared = await waitUntil { await hasDueNotices() }
+        #expect(appeared)
+
+        issue.status = .done   // not saved
+        await coordinator.finalRecalculation()
+
+        #expect(context.hasChanges == false)
+        #expect(await hasDueNotices() == false)
+    }
+
+    @Test func finalRecalculationRespectsTimeout() async throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let center = FakeNotificationCenter()
+        await center.setAddDelay(.seconds(5))
+        let coordinator = NotificationCoordinator(center: center, defaults: makeDefaults())
+        _ = try makeTodo(in: context)
+        coordinator.start(context: context)
+
+        let clock = ContinuousClock()
+        let elapsed = await clock.measure {
+            await coordinator.finalRecalculation(timeout: .milliseconds(200))
+        }
+
+        #expect(elapsed < .seconds(1))
     }
 }

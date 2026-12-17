@@ -46,7 +46,9 @@ actor FakeNotificationCenter: NotificationCenterClient {
     func requestAuthorization() async -> Bool {
         authorizationRequests += 1
         if hangAuthorizationRequest {
-            while true { try? await Task.sleep(for: .seconds(3600)) }
+            // Suspends for (practically) ever without spinning; a cancelled task gives up.
+            try? await Task.sleep(for: .seconds(1_000_000))
+            return false
         }
         if auth == .notDetermined { auth = .authorized }
         return auth == .authorized
