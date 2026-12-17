@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import os
 #if os(macOS)
 import AppKit
 import UserNotifications
@@ -13,16 +14,35 @@ final class PendingNotificationTap {
     static let shared = PendingNotificationTap()
 
     private(set) var issueID: UUID?
+    /// A tap is waiting for a window to come forward. Separate from `issueID`:
+    /// a tap on the daily summary needs a window but selects nothing.
+    private(set) var windowNeeded = false
 
     init() {}
 
     func set(_ id: UUID) {
         issueID = id
+        windowNeeded = true
+    }
+
+    /// A tap that selects nothing (the daily summary) still needs a window.
+    func requestWindow() {
+        windowNeeded = true
+    }
+
+    /// A window was brought forward or opened; the ticket (if any) stays pending
+    /// for the window that claims it.
+    func windowProvided() {
+        windowNeeded = false
     }
 
     /// Returns the stored id once and clears it, so a second window gets nil.
+    /// A window consuming it is the window the tap needed.
     func consume() -> UUID? {
-        defer { issueID = nil }
+        defer {
+            issueID = nil
+            windowNeeded = false
+        }
         return issueID
     }
 }
@@ -36,10 +56,9 @@ func resolveTappedIssue(_ id: UUID, in context: ModelContext) -> Issue? {
     return issue
 }
 
-#if os(macOS)
-
 /// Access point to `openWindow`, which only exists inside the scene graph.
-/// `OrbitCommands` registers it; the tap fallback uses it when no window is left.
+/// `OrbitCommands` (macOS) registers it; the tap fallback uses it when no window is left.
+/// Not macOS-gated: `OrbitApp` reads `windowID` on every platform.
 /// If macOS turns out to restore the window by itself, delete this and the
 /// `open` branch of `NotificationTapHandler.bringAWindowForward()`.
 @MainActor
@@ -60,6 +79,8 @@ final class MainWindowOpener {
     }
 }
 
+#if os(macOS)
+
 /// Receives the tap on a notice from the notification centre.
 ///
 /// The delegate callbacks can arrive off the main thread: they are `nonisolated`,
@@ -69,6 +90,8 @@ final class NotificationTapHandler: NSObject, UNUserNotificationCenterDelegate {
 
     /// How long a stored tap may wait for a window to claim it.
     static let fallbackDelay: Duration = .milliseconds(500)
+
+    private static let log = Logger(subsystem: "com.fran.Orbit", category: "Notifications")
 
     private let pending: PendingNotificationTap
     private var launchFinished = false
@@ -108,16 +131,16 @@ final class NotificationTapHandler: NSObject, UNUserNotificationCenterDelegate {
     // MARK: Main-actor side
 
     private func tapped(_ id: UUID?) {
-        if let id { pending.set(id) }
+        if let id { pending.set(id) } else { pending.requestWindow() }
         NSApp.activate()
-        if id != nil, launchFinished { scheduleFallback() }
+        if launchFinished { scheduleFallback() }
     }
 
     /// Called from `applicationDidFinishLaunching`. A tap that cold-launched the app
     /// waits for the first window; the fallback clock starts here.
     func launchDidFinish() {
         launchFinished = true
-        if pending.issueID != nil { scheduleFallback() }
+        if pending.windowNeeded { scheduleFallback() }
     }
 
     private func scheduleFallback() {
@@ -130,14 +153,18 @@ final class NotificationTapHandler: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Nobody consumed the tap (no active window): wake up a window, or open one.
+    /// Runs for summary taps too, which select nothing but still open Orbit.
     private func bringAWindowForward() {
-        guard pending.issueID != nil else { return }
+        guard pending.windowNeeded else { return }
+        pending.windowProvided()
         let window = NSApp.orderedWindows.first { $0.canBecomeMain && !Self.isSettingsWindow($0) }
         if let window {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
-            MainWindowOpener.shared.open()
+            if !MainWindowOpener.shared.open() {
+                Self.log.error("A notification tap needed a window but no window opener was registered")
+            }
         }
     }
 

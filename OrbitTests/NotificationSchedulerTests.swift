@@ -47,7 +47,7 @@ struct NotificationSchedulerTests {
             center: center,
             input: { NotificationInput(issues: box.issues, toggles: box.toggles) },
             now: { now },
-            calendar: cal
+            calendar: { [cal] in cal }
         )
     }
 
@@ -287,6 +287,46 @@ struct NotificationSchedulerTests {
 
         await scheduler.recalculateAndWait()
         #expect(await center.addedIDs == ["orbit.summary", "orbit.summary"])
+    }
+
+    @Test func calendarIsReadAfreshOnEveryPass() async {
+        // 10:00 UTC is 07:00 in Buenos Aires: the "tomorrow" reminder (8:00 on
+        // Dec 18) is still ahead there, but already behind in UTC.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 10, minute: 0))!
+        let id = UUID()
+        let tomorrowID = dueID(id, "tomorrow")
+        let center = FakeNotificationCenter()
+        var zone = utc
+        let scheduler = NotificationScheduler(
+            center: center,
+            input: { NotificationInput(issues: [self.facts(id, due: self.dec19)], toggles: self.both) },
+            now: { now },
+            calendar: { zone }
+        )
+
+        await scheduler.recalculateAndWait()
+        #expect(await center.pendingSorted().map(\.id).contains(tomorrowID) == false)
+
+        zone = cal   // the user crossed into Buenos Aires
+        await scheduler.recalculateAndWait()
+        #expect(await center.pendingSorted().map(\.id).contains(tomorrowID))
+    }
+
+    @Test func nilInputSkipsThePassAndLeavesNoticesAlone() async {
+        // The coordinator returns nil when it could not read the tickets.
+        let center = FakeNotificationCenter()
+        let existing = plan([facts()], now: at(2026, 12, 17, 10, 0)).map(\.stored)
+        await center.seedPending(existing)
+        let scheduler = NotificationScheduler(center: center, input: { nil }, calendar: { [cal] in cal })
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedPendingIDs.isEmpty)
+        #expect(await center.removedDeliveredIDs.isEmpty)
+        #expect(await center.addedIDs.isEmpty)
+        #expect(await center.pendingSorted() == existing)
     }
 
     @Test func noCenterIsANoOp() async {

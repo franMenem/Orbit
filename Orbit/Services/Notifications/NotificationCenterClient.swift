@@ -21,11 +21,12 @@ nonisolated protocol NotificationCenterClient: Sendable {
 
 #if os(macOS)
 import UserNotifications
+import os
 
 /// The real macOS notification centre. Everything whose id starts with
 /// `orbit.` belongs to Orbit; nothing else is ever read, added or removed.
 nonisolated struct SystemNotificationCenter: NotificationCenterClient {
-    private static let idPrefix = "orbit."
+    private static let log = Logger(subsystem: "com.fran.Orbit", category: "Notifications")
 
     init() {}
 
@@ -44,16 +45,23 @@ nonisolated struct SystemNotificationCenter: NotificationCenterClient {
     }
 
     func pending() async -> [StoredNotice] {
-        await center.pendingNotificationRequests().compactMap { request in
-            Self.stored(id: request.identifier, userInfo: request.content.userInfo)
+        let requests = await center.pendingNotificationRequests()
+        let broken = StoredNotice.unparseableOrbitIDs(in: requests.map { ($0.identifier, $0.content.userInfo) })
+        if !broken.isEmpty {
+            Self.log.notice("Removing \(broken.count) unreadable pending notice(s)")
+            center.removePendingNotificationRequests(withIdentifiers: broken)
         }
+        return requests.compactMap { Self.stored(id: $0.identifier, userInfo: $0.content.userInfo) }
     }
 
     func delivered() async -> [StoredNotice] {
-        await center.deliveredNotifications().compactMap { notification in
-            let request = notification.request
-            return Self.stored(id: request.identifier, userInfo: request.content.userInfo)
+        let requests = await center.deliveredNotifications().map(\.request)
+        let broken = StoredNotice.unparseableOrbitIDs(in: requests.map { ($0.identifier, $0.content.userInfo) })
+        if !broken.isEmpty {
+            Self.log.notice("Removing \(broken.count) unreadable delivered notice(s)")
+            center.removeDeliveredNotifications(withIdentifiers: broken)
         }
+        return requests.compactMap { Self.stored(id: $0.identifier, userInfo: $0.content.userInfo) }
     }
 
     func add(_ notice: PlannedNotice) async throws {
@@ -94,7 +102,7 @@ nonisolated struct SystemNotificationCenter: NotificationCenterClient {
         center.removeDeliveredNotifications(withIdentifiers: ids.filter(Self.isOrbit))
     }
 
-    private static func isOrbit(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
+    private static func isOrbit(_ id: String) -> Bool { id.hasPrefix(StoredNotice.idPrefix) }
 
     private static func stored(id: String, userInfo: [AnyHashable: Any]) -> StoredNotice? {
         guard isOrbit(id) else { return nil }

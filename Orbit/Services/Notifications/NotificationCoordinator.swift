@@ -8,9 +8,14 @@ import AppKit
 extension IssueFacts {
     /// Only issues the interface can show: workspace → project → issue, all live.
     /// Fetching goes through the context, so unsaved changes are included.
+    /// Throws when the fetch fails: an empty list would read as "no tickets" and
+    /// make the next pass remove every notice.
     @MainActor
-    static func collect(from context: ModelContext, calendar: Calendar) -> [IssueFacts] {
-        let workspaces = (try? context.fetch(FetchDescriptor<Workspace>())) ?? []
+    static func collect(
+        from context: ModelContext, calendar: Calendar,
+        fetchWorkspaces: (ModelContext) throws -> [Workspace] = { try $0.fetch(FetchDescriptor<Workspace>()) }
+    ) throws -> [IssueFacts] {
+        let workspaces = try fetchWorkspaces(context)
         return workspaces.live.flatMap { workspace in
             workspace.unwrappedProjects.flatMap { project in
                 project.unwrappedIssues.map { issue in
@@ -76,6 +81,10 @@ final class NotificationCoordinator {
 
     private static let log = Logger(subsystem: "com.fran.Orbit", category: "Notifications")
 
+    /// The one calendar source for day stamps and for the scheduler's "has it
+    /// passed" checks. Tracks time-zone changes while Orbit is open.
+    static let currentCalendar: @Sendable () -> Calendar = { .autoupdatingCurrent }
+
     init(center: (any NotificationCenterClient)?, defaults: UserDefaults = .standard,
          debounce: Duration = .seconds(1)) {
         self.center = center
@@ -84,7 +93,7 @@ final class NotificationCoordinator {
         guard center != nil else { return }
         scheduler = NotificationScheduler(center: center, input: { [weak self] in
             self?.currentInput()
-        })
+        }, calendar: Self.currentCalendar)
     }
 
     // MARK: Lifecycle
@@ -169,17 +178,23 @@ final class NotificationCoordinator {
         await refreshAuthorization()
         guard !permissionRequested, authorization == .notDetermined, let input = currentInput() else { return }
         let wouldSchedule = !NotificationPlanner.plan(
-            issues: input.issues, now: .now, calendar: .current, toggles: input.toggles
+            issues: input.issues, now: .now, calendar: Self.currentCalendar(), toggles: input.toggles
         ).isEmpty
         if wouldSchedule { requestPermission() }
     }
 
     private func currentInput() -> NotificationInput? {
         guard let context else { return nil }
-        return NotificationInput(
-            issues: IssueFacts.collect(from: context, calendar: .current),
-            toggles: NotificationPrefs.toggles(defaults)
-        )
+        do {
+            return NotificationInput(
+                issues: try IssueFacts.collect(from: context, calendar: Self.currentCalendar()),
+                toggles: NotificationPrefs.toggles(defaults)
+            )
+        } catch {
+            // nil makes the scheduler skip the pass instead of clearing every notice.
+            Self.log.error("Could not read tickets, skipping this pass: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 
     private func observe(_ source: NotificationCenter, _ name: Notification.Name,

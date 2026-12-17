@@ -39,7 +39,7 @@ struct NotificationWiringTests {
         _ = makeIssue("Second", code: "ALP-2", in: project, context: context)
         try context.save()
 
-        let facts = IssueFacts.collect(from: context, calendar: .current)
+        let facts = try IssueFacts.collect(from: context, calendar: .current)
 
         #expect(facts.count == 2)
         let byCode = Dictionary(uniqueKeysWithValues: facts.map { ($0.code, $0) })
@@ -63,7 +63,7 @@ struct NotificationWiringTests {
         context.insert(orphan)
         try context.save()
 
-        let facts = IssueFacts.collect(from: context, calendar: .current)
+        let facts = try IssueFacts.collect(from: context, calendar: .current)
 
         #expect(facts.map(\.code) == ["ALP-1"])
     }
@@ -84,7 +84,7 @@ struct NotificationWiringTests {
         ))
         try context.save()
 
-        let facts = IssueFacts.collect(from: context, calendar: calendar)
+        let facts = try IssueFacts.collect(from: context, calendar: calendar)
 
         #expect(facts.first?.dueDay == DayStamp(year: 2026, month: 12, day: 19))
     }
@@ -104,10 +104,21 @@ struct NotificationWiringTests {
         // A ticket that was inserted and never saved.
         _ = makeIssue("Brand new", code: "ALP-2", in: project, context: context)
 
-        let facts = IssueFacts.collect(from: context, calendar: .current)
+        let facts = try IssueFacts.collect(from: context, calendar: .current)
         let byCode = Dictionary(uniqueKeysWithValues: facts.map { ($0.code, $0) })
         #expect(byCode["ALP-1"]?.status == .done)
         #expect(byCode["ALP-2"]?.title == "Brand new")
+    }
+
+    private struct FetchFailure: Error {}
+
+    @Test func collectThrowsWhenTheFetchFails() throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+
+        #expect(throws: FetchFailure.self) {
+            try IssueFacts.collect(from: context, calendar: .current, fetchWorkspaces: { _ in throw FetchFailure() })
+        }
     }
 
     // MARK: - Coordinator
@@ -366,6 +377,58 @@ struct NotificationWiringTests {
         #expect(pending.issueID == nil)
     }
 
+    @Test func summaryTapNeedsAWindowButNoIssue() {
+        let pending = PendingNotificationTap()
+
+        pending.requestWindow()
+
+        #expect(pending.windowNeeded)
+        #expect(pending.issueID == nil)
+    }
+
+    @Test func issueTapNeedsAWindowToo() {
+        let pending = PendingNotificationTap()
+
+        pending.set(UUID())
+
+        #expect(pending.windowNeeded)
+    }
+
+    @Test func nothingNeedsAWindowInitially() {
+        #expect(PendingNotificationTap().windowNeeded == false)
+    }
+
+    @Test func consumingATapClearsTheWindowNeed() {
+        let pending = PendingNotificationTap()
+        pending.set(UUID())
+
+        _ = pending.consume()
+
+        #expect(pending.windowNeeded == false)
+    }
+
+    @Test func providingAWindowClearsTheNeedButKeepsTheIssue() {
+        let pending = PendingNotificationTap()
+        let id = UUID()
+        pending.set(id)
+
+        pending.windowProvided()
+
+        #expect(pending.windowNeeded == false)
+        #expect(pending.issueID == id)
+    }
+
+    @Test func summaryTapDoesNotChangeAPendingIssue() {
+        let pending = PendingNotificationTap()
+        let id = UUID()
+        pending.set(id)
+
+        pending.requestWindow()
+
+        #expect(pending.issueID == id)
+        #expect(pending.windowNeeded)
+    }
+
     #if os(macOS)
     @Test func issueIDParsedFromUserInfo() throws {
         let (container, context) = try makeStore()
@@ -373,7 +436,7 @@ struct NotificationWiringTests {
         let issue = try makeTodo(in: context, due: Date(timeIntervalSince1970: 1_800_000_000))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
-        let facts = IssueFacts.collect(from: context, calendar: calendar)
+        let facts = try IssueFacts.collect(from: context, calendar: calendar)
         let notices = NotificationPlanner.plan(
             issues: facts, now: Date(timeIntervalSince1970: 1_700_000_000), calendar: calendar,
             toggles: NotificationToggles(summary: true, due: true)

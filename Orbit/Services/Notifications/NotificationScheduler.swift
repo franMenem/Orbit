@@ -14,7 +14,7 @@ final class NotificationScheduler {
     private let center: (any NotificationCenterClient)?
     private let input: @MainActor () -> NotificationInput?
     private let now: @Sendable () -> Date
-    private let calendar: Calendar
+    private let calendar: @Sendable () -> Calendar
 
     private var isRunning = false
     private var rerunRequested = false
@@ -25,7 +25,7 @@ final class NotificationScheduler {
     init(center: (any NotificationCenterClient)?,
          input: @escaping @MainActor () -> NotificationInput?,
          now: @escaping @Sendable () -> Date = { .now },
-         calendar: Calendar = .current) {
+         calendar: @escaping @Sendable () -> Calendar = { .autoupdatingCurrent }) {
         self.center = center
         self.input = input
         self.now = now
@@ -69,7 +69,7 @@ final class NotificationScheduler {
     private func runPass() async {
         guard let center, let input = input() else { return }
         let now = now()
-        let calendar = calendar
+        let calendar = calendar()   // read afresh: the time zone may have changed
 
         let plan: [PlannedNotice]
         if await center.authorization() == .authorized {

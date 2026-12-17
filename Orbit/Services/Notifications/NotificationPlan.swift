@@ -152,6 +152,19 @@ nonisolated struct StoredNotice: Equatable, Sendable {
         )
     }
 
+    /// Every id Orbit owns starts with this; nothing else is ever touched.
+    static let idPrefix = "orbit."
+
+    /// Ids that carry Orbit's prefix but whose `userInfo` cannot be read back
+    /// (an older format, a throwaway build). The scheduler could never see or
+    /// remove them, so the system centre clears them. Ids without the prefix
+    /// are never returned.
+    static func unparseableOrbitIDs(in entries: [(id: String, userInfo: [AnyHashable: Any])]) -> [String] {
+        entries
+            .filter { $0.id.hasPrefix(idPrefix) && StoredNotice(id: $0.id, userInfo: $0.userInfo) == nil }
+            .map(\.id)
+    }
+
     var userInfo: [String: String] {
         var info = ["orbit.kind": kind.rawValue, "orbit.fingerprint": fingerprint]
         if let issueID { info["orbit.issue"] = issueID.uuidString }
