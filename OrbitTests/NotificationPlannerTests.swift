@@ -186,4 +186,82 @@ struct NotificationPlannerTests {
         #expect(dec19.string == "2026-12-19")
         #expect(DayStamp(string: "nope") == nil)
     }
+
+    // MARK: - Truth rules for stored notices
+
+    private func stored(_ kind: NoticeKind, issue: IssueFacts? = nil, dueDay: DayStamp? = nil,
+                        count: Int? = nil, fireDay: DayStamp? = nil) -> StoredNotice {
+        StoredNotice(id: "n", kind: kind, issueID: issue?.id, dueDay: dueDay,
+                     count: count, fireDay: fireDay, fingerprint: "f")
+    }
+
+    private func stillTrue(_ notice: StoredNotice, _ issues: [IssueFacts], now: Date? = nil,
+                           toggles: NotificationToggles? = nil) -> Bool {
+        NotificationPlanner.isStillTrue(notice, issues: issues, now: now ?? at(2026, 12, 17, 10, 0),
+                                        calendar: cal, toggles: toggles ?? both)
+    }
+
+    @Test func summaryTrueOnlyWhileCountMatches() {
+        let notice = stored(.summary, count: 3)
+        #expect(stillTrue(notice, [issue(.todo), issue(.todo), issue(.inProgress)]))
+        #expect(!stillTrue(notice, [issue(.todo), issue(.inProgress)]))
+        #expect(!stillTrue(notice, [issue(.backlog), issue(.done)]))
+    }
+
+    @Test func toggleOffMakesItsKindFalse() {
+        let facts = issue(.todo, due: dec19)
+        let summary = stored(.summary, count: 1)
+        let due = stored(.dueToday, issue: facts, dueDay: dec19)
+        #expect(stillTrue(summary, [facts]))
+        #expect(!stillTrue(summary, [facts], toggles: NotificationToggles(summary: false, due: true)))
+        #expect(stillTrue(summary, [facts], toggles: NotificationToggles(summary: true, due: false)))
+        #expect(stillTrue(due, [facts]))
+        #expect(!stillTrue(due, [facts], toggles: NotificationToggles(summary: true, due: false)))
+        #expect(stillTrue(due, [facts], toggles: NotificationToggles(summary: false, due: true)))
+        let tomorrow = stored(.dueTomorrow, issue: facts, dueDay: dec19)
+        #expect(!stillTrue(tomorrow, [facts], toggles: NotificationToggles(summary: true, due: false)))
+    }
+
+    @Test func dueFalseWhenIssueGoneDoneOrCancelled() {
+        let id = UUID()
+        let notice = stored(.dueToday, issue: issue(id: id), dueDay: dec19)
+        #expect(!stillTrue(notice, []))
+        #expect(!stillTrue(notice, [issue(.done, due: dec19, id: id)]))
+        #expect(!stillTrue(notice, [issue(.cancelled, due: dec19, id: id)]))
+        #expect(stillTrue(notice, [issue(.todo, due: dec19, id: id)]))
+        #expect(stillTrue(notice, [issue(.backlog, due: dec19, id: id)]))
+    }
+
+    @Test func dueFalseWhenDateMovedOrCleared() {
+        let id = UUID()
+        let notice = stored(.dueToday, issue: issue(id: id), dueDay: dec19)
+        #expect(!stillTrue(notice, [issue(due: DayStamp(year: 2026, month: 12, day: 22), id: id)]))
+        #expect(!stillTrue(notice, [issue(due: nil, id: id)]))
+        #expect(stillTrue(notice, [issue(due: dec19, id: id)]))
+    }
+
+    @Test func tomorrowFalseOnceDueDayArrives() {
+        let facts = issue(due: dec19)
+        let notice = stored(.dueTomorrow, issue: facts, dueDay: dec19,
+                            fireDay: DayStamp(year: 2026, month: 12, day: 18))
+        #expect(stillTrue(notice, [facts], now: at(2026, 12, 18, 8, 0)))
+        #expect(stillTrue(notice, [facts], now: at(2026, 12, 18, 23, 59)))
+        #expect(!stillTrue(notice, [facts], now: at(2026, 12, 19, 0, 0)))
+    }
+
+    @Test func todayFalseOnceDayIsOver() {
+        let facts = issue(due: dec19)
+        let notice = stored(.dueToday, issue: facts, dueDay: dec19, fireDay: dec19)
+        #expect(stillTrue(notice, [facts], now: at(2026, 12, 19, 23, 59)))
+        #expect(!stillTrue(notice, [facts], now: at(2026, 12, 20, 0, 0)))
+    }
+
+    @Test func hasPassedUsesFireDayAtEight() {
+        let dec18 = DayStamp(year: 2026, month: 12, day: 18)
+        let notice = stored(.dueTomorrow, dueDay: dec19, fireDay: dec18)
+        #expect(!NotificationPlanner.hasPassed(notice, now: at(2026, 12, 18, 7, 59), calendar: cal))
+        #expect(NotificationPlanner.hasPassed(notice, now: at(2026, 12, 18, 8, 0), calendar: cal))
+        let summary = stored(.summary, count: 3)
+        #expect(!NotificationPlanner.hasPassed(summary, now: at(2030, 1, 1, 12, 0), calendar: cal))
+    }
 }

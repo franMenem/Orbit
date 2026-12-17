@@ -72,3 +72,37 @@ nonisolated enum NotificationPlanner {
         return parts.joined(separator: " · ")
     }
 }
+
+nonisolated extension NotificationPlanner {
+    /// Whether what a stored notice says (pending or delivered) is still true now.
+    /// Compares by local calendar day, never by instant.
+    static func isStillTrue(_ notice: StoredNotice, issues: [IssueFacts], now: Date,
+                            calendar: Calendar, toggles: NotificationToggles) -> Bool {
+        switch notice.kind {
+        case .summary:
+            guard toggles.summary else { return false }
+            let count = issues.filter { $0.status == .todo || $0.status == .inProgress }.count
+            return notice.count == count
+
+        case .dueTomorrow, .dueToday:
+            guard toggles.due,
+                  let issueID = notice.issueID,
+                  let storedDay = notice.dueDay,
+                  let issue = issues.first(where: { $0.id == issueID }),
+                  issue.status != .done, issue.status != .cancelled,
+                  issue.dueDay == storedDay
+            else { return false }
+            let today = DayStamp(now, calendar: calendar)
+            return notice.kind == .dueTomorrow ? today < storedDay : today <= storedDay
+        }
+    }
+
+    /// Whether the notice's firing moment (its day at 8:00) has already come.
+    /// Always false for the daily summary, which never expires.
+    static func hasPassed(_ notice: StoredNotice, now: Date, calendar: Calendar) -> Bool {
+        guard let fireDay = notice.fireDay,
+              let moment = fireDay.date(hour: hour, minute: minute, calendar: calendar)
+        else { return false }
+        return moment <= now
+    }
+}
