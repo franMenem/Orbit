@@ -4,8 +4,13 @@ import SwiftUI
 struct OrbitCommands: Commands {
     let actions: AppActions
     @AppStorage("theme") private var themeRaw = ThemeKind.system.rawValue
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // Commands is the only place that sees `openWindow` outside a view; keep it
+        // for the notification-tap fallback (see `MainWindowOpener`).
+        let _ = MainWindowOpener.shared.register { openWindow(id: MainWindowOpener.windowID) }
+
         // File menu — replaces default "New" group
         CommandGroup(replacing: .newItem) {
             Button("New Issue") {

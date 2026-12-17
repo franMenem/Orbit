@@ -15,6 +15,11 @@ struct RootSplitView: View {
     @Environment(AppActions.self) private var appActions  // owned by OrbitApp
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appearsActive) private var appearsActive
+    #if os(macOS)
+    /// This view's host window; needed to know whether a sheet is attached.
+    @State private var hostWindow: NSWindow?
+    #endif
     @AppStorage("theme") private var themeRaw = ThemeKind.system.rawValue
     /// Sidebar visibility, owned here so the TitleBar toggle drives it (the
     /// "Toggle Sidebar" menu command, ⌃⌘S, signals through AppActions).
@@ -23,6 +28,20 @@ struct RootSplitView: View {
     @State private var chrome = TitleBarChrome()
     /// User-resizable sidebar width, persisted.
     @AppStorage("sidebarWidth") private var sidebarWidth: Double = SidebarMetrics.defaultWidth
+
+    /// Opens the ticket of a tapped notice. Only the active window without an attached
+    /// sheet/dialog takes it (the store hands it out once); the others leave it alone.
+    private func consumeNotificationTap() {
+        let pending = PendingNotificationTap.shared
+        guard pending.issueID != nil, appearsActive else { return }
+        #if os(macOS)
+        guard let hostWindow, hostWindow.attachedSheet == nil else { return }
+        #endif
+        guard let id = pending.consume() else { return }
+        if let issue = resolveTappedIssue(id, in: modelContext) {
+            selection.reveal(issue)
+        }
+    }
 
     private func toggleSidebar() {
         withAnimation(.easeInOut(duration: 0.2)) {
@@ -89,6 +108,7 @@ struct RootSplitView: View {
         // inset, which left a second empty bar above it.
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowConfigurator(background: Nocturne.bg, appearance: forcedAppearance, chrome: chrome))
+        .background(WindowReader(window: $hostWindow))
         #endif
         .environment(selection)
         .environment(filterState)
@@ -123,6 +143,18 @@ struct RootSplitView: View {
             InboxSync.shared.startFromUI(context: modelContext)
             NotificationCoordinator.shared.start(context: modelContext)
         }
+        // Tapped notice: retry whenever something that blocked it may have changed.
+        .onAppear { consumeNotificationTap() }
+        .onChange(of: PendingNotificationTap.shared.issueID) { consumeNotificationTap() }
+        .onChange(of: appearsActive) { consumeNotificationTap() }
+        #if os(macOS)
+        .onChange(of: hostWindow) { consumeNotificationTap() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { note in
+            guard let window = note.object as? NSWindow, window === hostWindow else { return }
+            // The sheet is still attached while the notification is delivered.
+            DispatchQueue.main.async { consumeNotificationTap() }
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, !InboxImporter.isRunningUnderTests { InboxSync.shared.importNow() }
         }
@@ -305,6 +337,25 @@ private struct OfflineBanner: View {
         }
     }
 }
+
+// MARK: - Window Reader
+
+#if os(macOS)
+/// Publishes the NSWindow that hosts the view once it is attached.
+private struct WindowReader: NSViewRepresentable {
+    @Binding var window: NSWindow?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { window = view.window }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { if window !== nsView.window { window = nsView.window } }
+    }
+}
+#endif
 
 // MARK: - Window Configurator
 //

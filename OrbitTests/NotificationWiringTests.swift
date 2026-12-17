@@ -260,4 +260,131 @@ struct NotificationWiringTests {
 
         #expect(elapsed < .seconds(1))
     }
+
+    // MARK: - Tapping a notice
+
+    private func makeProject(_ name: String, in context: ModelContext) -> Project {
+        let workspace = Workspace(name: "WS \(name)")
+        context.insert(workspace)
+        let project = Project(name: name)
+        context.insert(project)
+        project.workspace = workspace
+        return project
+    }
+
+    @Test func revealSelectsProjectThenIssue() throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let other = makeProject("Other", in: context)
+        let alpha = makeProject("Alpha", in: context)
+        let issue = makeIssue("Task", code: "ALP-1", in: alpha, context: context)
+        try context.save()
+        let selection = Selection()
+        selection.selectedProject = other
+
+        selection.reveal(issue)
+
+        #expect(selection.selectedProject?.persistentModelID == alpha.persistentModelID)
+        #expect(selection.selectedIssue?.persistentModelID == issue.persistentModelID)
+    }
+
+    @Test func revealKeepsIssueWhenProjectAlreadySelected() throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let alpha = makeProject("Alpha", in: context)
+        let issue = makeIssue("Task", code: "ALP-1", in: alpha, context: context)
+        try context.save()
+        let selection = Selection()
+        selection.selectedProject = alpha
+
+        selection.reveal(issue)
+
+        #expect(selection.selectedProject?.persistentModelID == alpha.persistentModelID)
+        #expect(selection.selectedIssue?.persistentModelID == issue.persistentModelID)
+    }
+
+    @Test func revealLeavesSavedView() throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let alpha = makeProject("Alpha", in: context)
+        let issue = makeIssue("Task", code: "ALP-1", in: alpha, context: context)
+        let view = SavedView(name: "Mine")
+        context.insert(view)
+        view.workspace = alpha.workspace
+        try context.save()
+        let selection = Selection()
+        selection.selectedSavedView = view
+
+        selection.reveal(issue)
+
+        #expect(selection.selectedSavedView == nil)
+        #expect(selection.selectedProject?.persistentModelID == alpha.persistentModelID)
+        #expect(selection.selectedIssue?.persistentModelID == issue.persistentModelID)
+    }
+
+    @Test func revealIssueWithoutProjectSelectsOnlyIssue() throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let alpha = makeProject("Alpha", in: context)
+        let orphan = Orbit.Issue(title: "Orphan")
+        context.insert(orphan)
+        try context.save()
+        let selection = Selection()
+        selection.selectedProject = alpha
+
+        selection.reveal(orphan)
+
+        #expect(selection.selectedProject?.persistentModelID == alpha.persistentModelID)
+        #expect(selection.selectedIssue?.persistentModelID == orphan.persistentModelID)
+    }
+
+    @Test func tapIsConsumedOnce() {
+        let pending = PendingNotificationTap()
+        let id = UUID()
+        pending.set(id)
+
+        #expect(pending.consume() == id)
+        #expect(pending.consume() == nil)
+        #expect(pending.issueID == nil)
+    }
+
+    #if os(macOS)
+    @Test func issueIDParsedFromUserInfo() throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let issue = try makeTodo(in: context, due: Date(timeIntervalSince1970: 1_800_000_000))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let facts = IssueFacts.collect(from: context, calendar: calendar)
+        let notices = NotificationPlanner.plan(
+            issues: facts, now: Date(timeIntervalSince1970: 1_700_000_000), calendar: calendar,
+            toggles: NotificationToggles(summary: true, due: true)
+        )
+        let reminder = try #require(notices.first { $0.kind == .dueToday })
+        let summary = try #require(notices.first { $0.kind == .summary })
+
+        let parsed = NotificationTapHandler.issueID(from: reminder.stored.userInfo)
+        #expect(parsed == issue.id)
+        #expect(NotificationTapHandler.issueID(from: summary.stored.userInfo) == nil)
+        #expect(NotificationTapHandler.issueID(from: ["orbit.issue": "no-es-uuid"]) == nil)
+        #expect(NotificationTapHandler.issueID(from: [:]) == nil)
+    }
+    #endif
+
+    @Test func tapOnDeletedIssueChangesNothing() throws {
+        let (container, context) = try makeStore()
+        defer { withExtendedLifetime(container) {} }
+        let alpha = makeProject("Alpha", in: context)
+        let alive = makeIssue("Alive", code: "ALP-1", in: alpha, context: context)
+        let doomed = makeIssue("Doomed", code: "ALP-2", in: alpha, context: context)
+        try context.save()
+        let doomedID = doomed.id
+
+        #expect(resolveTappedIssue(alive.id, in: context)?.persistentModelID == alive.persistentModelID)
+        #expect(resolveTappedIssue(UUID(), in: context) == nil)
+
+        context.delete(doomed)
+        try context.save()
+        #expect(resolveTappedIssue(doomedID, in: context) == nil)
+    }
 }

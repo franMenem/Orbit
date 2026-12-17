@@ -16,6 +16,10 @@ struct IssueListView: View {
     @Environment(Selection.self) private var selection
     @Environment(\.modelContext) private var context
     @State private var showDeleteConfirm = false
+    /// The ticket the dialog was opened for. The dialog and `deleteSelected()` use this,
+    /// not `selection.selectedIssue`, which can change while the dialog is up
+    /// (e.g. a notification tap reveals another ticket).
+    @State private var issuePendingDelete: Issue?
     @State private var collapsedGroups: Set<IssueStatus> = []
 
     /// Statuses present in `issues`, ordered by `IssueStatus.sortOrder`.
@@ -71,6 +75,7 @@ struct IssueListView: View {
                                                 Divider()
                                                 Button("Delete", role: .destructive) {
                                                     sel.selectedIssue = issue
+                                                    issuePendingDelete = issue
                                                     showDeleteConfirm = true
                                                 }
                                             }
@@ -94,7 +99,10 @@ struct IssueListView: View {
                     .scrollContentBackground(.hidden)
                     .background(Nocturne.bg)
                     .onDeleteCommand {
-                        if selection.selectedIssue != nil { showDeleteConfirm = true }
+                        if let issue = selection.selectedIssue {
+                            issuePendingDelete = issue
+                            showDeleteConfirm = true
+                        }
                     }
                     // Keep the selected issue in view — especially a freshly
                     // created one, which would otherwise be off-screen.
@@ -108,7 +116,7 @@ struct IssueListView: View {
             }
         }
         .confirmationDialog(
-            "Delete \"\(selection.selectedIssue?.title.isEmpty == false ? selection.selectedIssue!.title : "Untitled")\"?",
+            deleteDialogTitle,
             isPresented: $showDeleteConfirm,
             titleVisibility: .visible
         ) {
@@ -116,6 +124,11 @@ struct IssueListView: View {
         } message: {
             Text("This action cannot be undone.")
         }
+    }
+
+    private var deleteDialogTitle: String {
+        let title = issuePendingDelete.flatMap { $0.isLive ? $0.title : nil } ?? ""
+        return "Delete \"\(title.isEmpty ? "Untitled" : title)\"?"
     }
 
     private func toggleCollapse(_ status: IssueStatus) {
@@ -127,8 +140,11 @@ struct IssueListView: View {
     }
 
     private func deleteSelected() {
-        guard let issue = selection.selectedIssue else { return }
-        selection.selectedIssue = nil
+        guard let issue = issuePendingDelete, issue.isLive else { return }
+        issuePendingDelete = nil
+        if selection.selectedIssue?.persistentModelID == issue.persistentModelID {
+            selection.selectedIssue = nil
+        }
         // Relationship cleanup: SwiftData cascade rules handle project.issues,
         // but we manually clear label references since deleteRule is .nullify.
         issue.labels?.forEach { label in

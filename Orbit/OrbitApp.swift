@@ -22,7 +22,7 @@ struct OrbitApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: MainWindowOpener.windowID) {
             ThemedRoot {
                 RootSplitView()
                     .environment(appActions)

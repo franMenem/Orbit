@@ -26,6 +26,18 @@ final class Selection {
         }
     }
 
+    // MARK: - Opening a ticket from outside the list (notification tap)
+
+    /// Project first, then the ticket. Leaves a saved view if one was open.
+    /// An issue without a project keeps the current project and selects only the issue.
+    func reveal(_ issue: Issue) {
+        selectedSavedView = nil
+        if let project = issue.project {
+            selectedProject = project   // clears selectedIssue only if the project changes
+        }
+        selectedIssue = issue
+    }
+
     // MARK: - Deletions done outside the UI (inbox importer)
 
     /// Call BEFORE `project` is deleted: drops every reference that would
