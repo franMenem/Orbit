@@ -15,6 +15,7 @@ private struct DayClock: ViewModifier {
         content
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in refresh() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in refresh() }
     }
 
     private func refresh() {
@@ -128,6 +129,12 @@ private struct InboxRow: View {
     }
 
     var body: some View {
+        // The MCP importer can delete the issue while this row is still on screen.
+        if issue.isLive { liveBody }
+    }
+
+    @ViewBuilder
+    private var liveBody: some View {
         let overdue = DueSoon.bucket(for: item.dueDay, today: today, calendar: calendar) == .overdue
         HStack(spacing: DS.Space.sm) {
             Image(systemName: issue.status.glyph)

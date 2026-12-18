@@ -19,6 +19,7 @@ struct InboxSidebarRow: View {
     }
 
     var body: some View {
+        let badge = self.badge
         HStack(spacing: 6) {
             Image(systemName: "tray")
                 .font(.system(size: 13))

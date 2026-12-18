@@ -127,10 +127,16 @@ struct IssueListView: View {
                     .onChange(of: selection.selectedIssue, initial: true) {
                         guard let id = selection.selectedIssue?.id,
                               issues.contains(where: { $0.id == id }) else { return }
-                        listFocused = true
                         withAnimation(.easeInOut(duration: 0.2)) {
                             proxy.scrollTo(id, anchor: .center)
                         }
+                    }
+                    // Focus moves to the list only on a real selection change (not on the
+                    // initial run), so a rebuilt list doesn't steal focus from the detail panel.
+                    .onChange(of: selection.selectedIssue) {
+                        guard let id = selection.selectedIssue?.id,
+                              issues.contains(where: { $0.id == id }) else { return }
+                        listFocused = true
                     }
                 }
             }

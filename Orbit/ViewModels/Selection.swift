@@ -61,7 +61,7 @@ final class Selection {
     func projectWillBeDeleted(_ project: Project) {
         let id = project.persistentModelID
         if selectedProject?.persistentModelID == id {
-            selectedProject = nil   // also clears selectedIssue / selectedSavedView
+            selectedProject = nil   // also clears selectedIssue
         }
         if selectedIssue?.project?.persistentModelID == id {
             selectedIssue = nil
