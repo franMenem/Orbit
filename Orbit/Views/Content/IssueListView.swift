@@ -17,11 +17,7 @@ struct IssueListView: View {
 
     init(issues: [Issue]) { self.rawIssues = issues }
     @Environment(Selection.self) private var selection
-    @Environment(\.modelContext) private var context
-    @State private var showDeleteConfirm = false
-    /// The ticket the dialog was opened for. The dialog and `deleteSelected()` use this,
-    /// not `selection.selectedIssue`, which can change while the dialog is up
-    /// (e.g. a notification tap reveals another ticket).
+    /// The ticket the delete dialog is open for (see `issueDeleteDialog`).
     @State private var issuePendingDelete: Issue?
     @State private var collapsedGroups: Set<IssueStatus> = []
     @FocusState private var listFocused: Bool
@@ -39,7 +35,6 @@ struct IssueListView: View {
     }
 
     var body: some View {
-        @Bindable var sel = selection
         Group {
             if issues.isEmpty {
                 ContentUnavailableView {
@@ -70,23 +65,7 @@ struct IssueListView: View {
                                                     selection.selectedIssue = issue
                                                     listFocused = true
                                                 }
-                                                .contextMenu {
-                                                    Button {
-                                                        issue.isPinned.toggle()
-                                                        try? context.save()
-                                                    } label: {
-                                                        SwiftUI.Label(
-                                                            issue.isPinned ? "Unpin" : "Pin to top",
-                                                            systemImage: issue.isPinned ? "pin.slash" : "pin"
-                                                        )
-                                                    }
-                                                    Divider()
-                                                    Button("Delete", role: .destructive) {
-                                                        sel.selectedIssue = issue
-                                                        issuePendingDelete = issue
-                                                        showDeleteConfirm = true
-                                                    }
-                                                }
+                                                .issueRowMenu(for: issue, pending: $issuePendingDelete)
                                         }
                                     }
                                 } header: {
@@ -118,7 +97,6 @@ struct IssueListView: View {
                     .onDeleteCommand {
                         if let issue = selection.selectedIssue {
                             issuePendingDelete = issue
-                            showDeleteConfirm = true
                         }
                     }
                     #endif
@@ -143,20 +121,7 @@ struct IssueListView: View {
                 }
             }
         }
-        .confirmationDialog(
-            deleteDialogTitle,
-            isPresented: $showDeleteConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) { deleteSelected() }
-        } message: {
-            Text("This action cannot be undone.")
-        }
-    }
-
-    private var deleteDialogTitle: String {
-        let title = issuePendingDelete.flatMap { $0.isLive ? $0.title : nil } ?? ""
-        return "Delete \"\(title.isEmpty ? "Untitled" : title)\"?"
+        .issueDeleteDialog(pending: $issuePendingDelete)
     }
 
     private func moveSelection(_ step: ListStep) {
@@ -175,21 +140,6 @@ struct IssueListView: View {
         } else {
             collapsedGroups.insert(status)
         }
-    }
-
-    private func deleteSelected() {
-        guard let issue = issuePendingDelete, issue.isLive else { return }
-        issuePendingDelete = nil
-        if selection.selectedIssue?.persistentModelID == issue.persistentModelID {
-            selection.selectedIssue = nil
-        }
-        // Relationship cleanup: SwiftData cascade rules handle project.issues,
-        // but we manually clear label references since deleteRule is .nullify.
-        issue.labels?.forEach { label in
-            label.issues?.removeAll { $0.persistentModelID == issue.persistentModelID }
-        }
-        context.delete(issue)
-        try? context.save()
     }
 }
 

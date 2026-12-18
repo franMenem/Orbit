@@ -53,6 +53,8 @@ struct InboxView: View {
     private let calendar = Calendar.autoupdatingCurrent
     @State private var today = DayStamp(Date(), calendar: Calendar.autoupdatingCurrent)
     @FocusState private var listFocused: Bool
+    /// The ticket the delete dialog is open for (see `issueDeleteDialog`).
+    @State private var issuePendingDelete: Issue?
 
     var body: some View {
         let live = allIssues.live
@@ -83,6 +85,7 @@ struct InboxView: View {
                                                     selection.selectedIssue = issue
                                                     listFocused = true
                                                 }
+                                                .issueRowMenu(for: issue, pending: $issuePendingDelete)
                                         }
                                     }
                                 } header: {
@@ -100,6 +103,11 @@ struct InboxView: View {
                         case .up: moveSelection(.previous, sections: sections, issuesByID: issuesByID)
                         case .down: moveSelection(.next, sections: sections, issuesByID: issuesByID)
                         default: break
+                        }
+                    }
+                    .onDeleteCommand {
+                        if let issue = selection.selectedIssue, issue.isLive {
+                            issuePendingDelete = issue
                         }
                     }
                     #endif
@@ -122,6 +130,7 @@ struct InboxView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Nocturne.bg)
         .keepingTodayCurrent($today, calendar: calendar)
+        .issueDeleteDialog(pending: $issuePendingDelete)
     }
 
     /// Moves the selection one visible row up/down, in display order
