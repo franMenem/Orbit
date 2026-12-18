@@ -4,9 +4,10 @@ import SwiftData
 /// List of issues. Receives pre-filtered, pre-sorted [Issue] from ContentPaneView.
 /// Grouped by IssueStatus (one section per status with ≥1 issue, ordered by
 /// `sortOrder`), with a sticky, collapsible header per group.
-/// Selection is hand-rolled so the system-blue highlight never shows: rows select on
-/// tap, the focused list handles ↑/↓ (`onMoveCommand`) and ⌫ (`onDeleteCommand`,
-/// with confirmationDialog). `IssueRow` draws the theme selection itself.
+/// Built on ScrollView + LazyVStack (not List): a List's NSTableView swallows ↑/↓, so
+/// `onMoveCommand` never fired. Selection is hand-rolled so the system-blue highlight
+/// never shows: rows select on tap, the focused ScrollView handles ↑/↓ (`onMoveCommand`)
+/// and ⌫ (`onDeleteCommand`, with confirmationDialog). `IssueRow` draws the theme selection.
 struct IssueListView: View {
     /// Pre-filtered issues from the parent. May be stale (an importer delete can
     /// land between parent and child renders), so everything below reads `issues`,
@@ -53,56 +54,55 @@ struct IssueListView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
-                    List {
-                        ForEach(groupedStatuses, id: \.self) { status in
-                            let groupIssues = issuesByStatus[status] ?? []
-                            Section {
-                                if !collapsedGroups.contains(status) {
-                                    ForEach(groupIssues) { issue in
-                                        IssueRow(issue: issue)
-                                            .id(issue.id)
-                                            .onTapGesture {
-                                                selection.selectedIssue = issue
-                                                listFocused = true
-                                            }
-                                            .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
-                                            .listRowBackground(Color.clear)
-                                            .listRowSeparator(.hidden)
-                                            .contextMenu {
-                                                Button {
-                                                    issue.isPinned.toggle()
-                                                    try? context.save()
-                                                } label: {
-                                                    SwiftUI.Label(
-                                                        issue.isPinned ? "Unpin" : "Pin to top",
-                                                        systemImage: issue.isPinned ? "pin.slash" : "pin"
-                                                    )
+                    ScrollView {
+                        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            ForEach(groupedStatuses, id: \.self) { status in
+                                let groupIssues = issuesByStatus[status] ?? []
+                                Section {
+                                    if !collapsedGroups.contains(status) {
+                                        ForEach(groupIssues) { issue in
+                                            IssueRow(issue: issue)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 1)
+                                                .contentShape(Rectangle())
+                                                .id(issue.id)
+                                                .onTapGesture {
+                                                    selection.selectedIssue = issue
+                                                    listFocused = true
                                                 }
-                                                Divider()
-                                                Button("Delete", role: .destructive) {
-                                                    sel.selectedIssue = issue
-                                                    issuePendingDelete = issue
-                                                    showDeleteConfirm = true
+                                                .contextMenu {
+                                                    Button {
+                                                        issue.isPinned.toggle()
+                                                        try? context.save()
+                                                    } label: {
+                                                        SwiftUI.Label(
+                                                            issue.isPinned ? "Unpin" : "Pin to top",
+                                                            systemImage: issue.isPinned ? "pin.slash" : "pin"
+                                                        )
+                                                    }
+                                                    Divider()
+                                                    Button("Delete", role: .destructive) {
+                                                        sel.selectedIssue = issue
+                                                        issuePendingDelete = issue
+                                                        showDeleteConfirm = true
+                                                    }
                                                 }
-                                            }
+                                        }
+                                    }
+                                } header: {
+                                    // GroupHeader draws an opaque Nocturne.bg, so rows
+                                    // scrolling underneath the pinned header don't show through.
+                                    GroupHeader(
+                                        status: status,
+                                        count: groupIssues.count,
+                                        isCollapsed: collapsedGroups.contains(status)
+                                    ) {
+                                        toggleCollapse(status)
                                     }
                                 }
-                            } header: {
-                                GroupHeader(
-                                    status: status,
-                                    count: groupIssues.count,
-                                    isCollapsed: collapsedGroups.contains(status)
-                                ) {
-                                    toggleCollapse(status)
-                                }
-                                .listRowInsets(EdgeInsets())
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
                             }
                         }
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
                     .background(Nocturne.bg)
                     .focusable()
                     .focused($listFocused)
