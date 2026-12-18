@@ -42,6 +42,7 @@ struct InboxView: View {
 
     private let calendar = Calendar.autoupdatingCurrent
     @State private var today = DayStamp(Date(), calendar: Calendar.autoupdatingCurrent)
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         let live = allIssues.live
@@ -56,6 +57,7 @@ struct InboxView: View {
                 ContentUnavailableView("Nada por vencer", systemImage: "tray")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                         ForEach(sections, id: \.bucket) { section in
@@ -66,7 +68,11 @@ struct InboxView: View {
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 1)
                                             .contentShape(Rectangle())
-                                            .onTapGesture { selection.selectedIssue = issue }
+                                            .id(issue.id)
+                                            .onTapGesture {
+                                                selection.selectedIssue = issue
+                                                listFocused = true
+                                            }
                                     }
                                 }
                             } header: {
@@ -75,11 +81,44 @@ struct InboxView: View {
                         }
                     }
                 }
+                .focusable()
+                .focused($listFocused)
+                .focusEffectDisabled()
+                .onMoveCommand { direction in
+                    switch direction {
+                    case .up: moveSelection(.previous, sections: sections, issuesByID: issuesByID)
+                    case .down: moveSelection(.next, sections: sections, issuesByID: issuesByID)
+                    default: break
+                    }
+                }
+                // Keep the selected ticket in view while moving with the keys.
+                .onChange(of: selection.selectedIssue, initial: true) {
+                    guard let id = selection.selectedIssue?.id, issuesByID[id] != nil else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+                // Focus moves to the list only on a real selection change (not on the
+                // initial run), so a rebuilt list doesn't steal focus from the detail panel.
+                .onChange(of: selection.selectedIssue) {
+                    guard let id = selection.selectedIssue?.id, issuesByID[id] != nil else { return }
+                    listFocused = true
+                }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Nocturne.bg)
         .keepingTodayCurrent($today, calendar: calendar)
+    }
+
+    /// Moves the selection one visible row up/down, in display order
+    /// (section order, then row order), skipping rows with no live issue.
+    private func moveSelection(_ step: ListStep, sections: [DueSoonSection], issuesByID: [UUID: Issue]) {
+        let order = sections.flatMap(\.items).map(\.issueID).filter { issuesByID[$0] != nil }
+        guard let id = IssueListNavigation.neighbor(of: selection.selectedIssue?.id, in: order, step: step),
+              let issue = issuesByID[id] else { return }
+        selection.selectedIssue = issue
     }
 
     private var header: some View {
@@ -181,5 +220,6 @@ private struct InboxRow: View {
         )
         .animation(.easeInOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
+
     }
 }
