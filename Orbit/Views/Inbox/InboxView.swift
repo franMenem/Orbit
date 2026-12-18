@@ -68,54 +68,54 @@ struct InboxView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        ForEach(sections, id: \.bucket) { section in
-                            Section {
-                                ForEach(section.items, id: \.issueID) { item in
-                                    if let issue = issuesByID[item.issueID] {
-                                        InboxRow(issue: issue, item: item, today: today, calendar: calendar)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 1)
-                                            .contentShape(Rectangle())
-                                            .id(issue.id)
-                                            .onTapGesture {
-                                                selection.selectedIssue = issue
-                                                listFocused = true
-                                            }
+                    ScrollView {
+                        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            ForEach(sections, id: \.bucket) { section in
+                                Section {
+                                    ForEach(section.items, id: \.issueID) { item in
+                                        if let issue = issuesByID[item.issueID] {
+                                            InboxRow(issue: issue, item: item, today: today, calendar: calendar)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 1)
+                                                .contentShape(Rectangle())
+                                                .id(issue.id)
+                                                .onTapGesture {
+                                                    selection.selectedIssue = issue
+                                                    listFocused = true
+                                                }
+                                        }
                                     }
+                                } header: {
+                                    sectionHeader(section)
                                 }
-                            } header: {
-                                sectionHeader(section)
                             }
                         }
                     }
-                }
-                .focusable()
-                .focused($listFocused)
-                .focusEffectDisabled()
-                #if os(macOS)
-                .onMoveCommand { direction in
-                    switch direction {
-                    case .up: moveSelection(.previous, sections: sections, issuesByID: issuesByID)
-                    case .down: moveSelection(.next, sections: sections, issuesByID: issuesByID)
-                    default: break
+                    .focusable()
+                    .focused($listFocused)
+                    .focusEffectDisabled()
+                    #if os(macOS)
+                    .onMoveCommand { direction in
+                        switch direction {
+                        case .up: moveSelection(.previous, sections: sections, issuesByID: issuesByID)
+                        case .down: moveSelection(.next, sections: sections, issuesByID: issuesByID)
+                        default: break
+                        }
                     }
-                }
-                #endif
-                // Keep the selected ticket in view while moving with the keys.
-                .onChange(of: selection.selectedIssue, initial: true) {
-                    guard let id = selection.selectedIssue?.id, issuesByID[id] != nil else { return }
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        proxy.scrollTo(id, anchor: .center)
+                    #endif
+                    // Keep the selected ticket in view while moving with the keys.
+                    .onChange(of: selection.selectedIssue, initial: true) {
+                        guard let id = selection.selectedIssue?.id, issuesByID[id] != nil else { return }
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
-                }
-                // Focus moves to the list only on a real selection change (not on the
-                // initial run), so a rebuilt list doesn't steal focus from the detail panel.
-                .onChange(of: selection.selectedIssue) {
-                    guard let id = selection.selectedIssue?.id, issuesByID[id] != nil else { return }
-                    listFocused = true
-                }
+                    // Focus moves to the list only on a real selection change (not on the
+                    // initial run), so a rebuilt list doesn't steal focus from the detail panel.
+                    .onChange(of: selection.selectedIssue) {
+                        guard let id = selection.selectedIssue?.id, issuesByID[id] != nil else { return }
+                        listFocused = true
+                    }
                 }
             }
         }
