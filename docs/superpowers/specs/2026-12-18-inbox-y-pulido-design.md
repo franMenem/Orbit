@@ -43,6 +43,9 @@ En la barra lateral, al lado del nombre del proyecto, aparece un tilde cuando el
 - Tocar una fila del Inbox **no** te lleva al proyecto: abre el detalle y te deja en el Inbox, para que puedas revisar varios seguidos.
 - El Inbox está en español, igual que los avisos. El resto de la interfaz sigue mezclada, como hoy (la localización está en el Roadmap).
 - En el Inbox no hay navegación con teclado; se usa con click.
+- Con el detalle abierto, la capa oscura tapa el Inbox: para pasar a otro ticket hay que cerrar el detalle y tocar el siguiente (dos clicks). Así funciona hoy el detalle en toda la app.
+- ⌘N con el Inbox abierto crea el ticket en el primer proyecto, como hoy cuando no hay proyecto elegido. Como no tiene fecha, no aparece en el Inbox.
+- El Inbox lista los mismos tickets que recorren los avisos: los que tienen proyecto y workspace.
 
 ## Fuera de alcance
 
