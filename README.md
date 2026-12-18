@@ -17,6 +17,8 @@ Orbit organizes work in a simple hierarchy — **Workspace → Project → Issue
 - **Keyboard shortcuts** — ⌘N to create an issue, ⌘F to search, and more
 - **Comments & timeline** — discuss and track activity on an issue directly in its detail view
 - **Paste-to-attach** — paste an image from the clipboard straight into an issue as an attachment
+- **Daily summary notification** — a morning notice with how many issues are in Todo and In Progress
+- **Due date reminders** — a notice the day before and the day an issue is due; clicking it opens the issue
 
 ## Tech Stack
 
@@ -29,6 +31,7 @@ Orbit is 100% native Apple technology, with **zero third-party dependencies**:
 - **Observation** — state management
 - **Security** — system keychain/security APIs
 - **UniformTypeIdentifiers** — typed handling of pasted/imported content
+- **UserNotifications** — local notifications scheduled by the app, no server involved
 - **Inter** — bundled as the app's typeface
 
 ## Architecture Highlights
@@ -74,7 +77,7 @@ Orbit takes [Linear](https://linear.app) as its reference: fast, keyboard-first 
 **Dates and reminders**
 - [ ] Due dates on issues
 - [ ] "This week" and "Overdue" views
-- [ ] macOS notifications for upcoming due dates
+- [x] macOS notifications for upcoming due dates
 
 **Sync and devices**
 - [ ] Turn on CloudKit sync (the persistence layer is already prepared for it)
