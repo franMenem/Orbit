@@ -39,11 +39,10 @@ import Testing
         #expect(env.project.isComplete)
     }
 
-    @Test func anyOpenStatusIsNotComplete() throws {
-        for open in [IssueStatus.backlog, .todo, .inProgress] {
-            let env = try makeProject(statuses: [.done, open])
-            #expect(!env.project.isComplete)
-        }
+    @Test(arguments: [IssueStatus.backlog, .todo, .inProgress])
+    func anyOpenStatusIsNotComplete(open: IssueStatus) throws {
+        let env = try makeProject(statuses: [.done, open])
+        #expect(!env.project.isComplete)
     }
 
     @Test func deletingEveryIssueIsNotComplete() throws {

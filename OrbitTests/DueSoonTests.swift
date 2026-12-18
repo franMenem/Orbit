@@ -93,6 +93,14 @@ import Testing
     // MARK: - DueSoonItem.from
 
     @MainActor
+    private func makeContainer() throws -> ModelContainer {
+        try ModelContainer(
+            for: ContainerFactory.schema,
+            configurations: [ModelConfiguration(schema: ContainerFactory.schema,
+                                                isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
+    }
+
+    @MainActor
     private func makeIssue(_ context: ModelContext, project: Project?, status: IssueStatus,
                            due: Date?, code: String = "ORB-1") throws -> Orbit.Issue {
         let issue = Orbit.Issue(title: "T")
@@ -121,10 +129,7 @@ import Testing
     }
 
     @MainActor @Test func fromSkipsClosedUndatedAndDeleted() throws {
-        let container = try ModelContainer(
-            for: ContainerFactory.schema,
-            configurations: [ModelConfiguration(schema: ContainerFactory.schema,
-                                                isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
+        let container = try makeContainer()
         let context = container.mainContext
         let workspace = Workspace(name: "WS")
         context.insert(workspace)
@@ -157,10 +162,7 @@ import Testing
     }
 
     @MainActor @Test func deletedProjectOrWorkspaceGivesNil() throws {
-        let container = try ModelContainer(
-            for: ContainerFactory.schema,
-            configurations: [ModelConfiguration(schema: ContainerFactory.schema,
-                                                isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
+        let container = try makeContainer()
         let context = container.mainContext
         let workspace = Workspace(name: "WS")
         context.insert(workspace)
@@ -173,10 +175,7 @@ import Testing
     }
 
     @MainActor @Test func lateNightDueDateKeepsItsLocalDay() throws {
-        let container = try ModelContainer(
-            for: ContainerFactory.schema,
-            configurations: [ModelConfiguration(schema: ContainerFactory.schema,
-                                                isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
+        let container = try makeContainer()
         let context = container.mainContext
         let workspace = Workspace(name: "WS")
         context.insert(workspace)
