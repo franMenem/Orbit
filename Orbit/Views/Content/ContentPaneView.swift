@@ -15,7 +15,9 @@ struct ContentPaneView: View {
 
     var body: some View {
         Group {
-            if let project = selection.selectedProject, project.isLive {
+            if selection.showsInbox {
+                InboxView()
+            } else if let project = selection.selectedProject, project.isLive {
                 ProjectContentView(project: project, mode: $mode,
                                    onNewIssue: { newIssueProject = project })
             } else if let savedView = selection.selectedSavedView, savedView.isLive {

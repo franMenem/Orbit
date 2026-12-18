@@ -8,9 +8,12 @@ import SwiftData
 final class Selection {
     var selectedProject: Project? {
         didSet {
+            if selectedProject != nil { showsInbox = false }
             if selectedProject?.persistentModelID != oldValue?.persistentModelID {
                 selectedIssue = nil
-                selectedSavedView = nil
+                // Only a real project replaces a saved view. Clearing the project
+                // (which choosing a saved view does) must not clear the view again.
+                if selectedProject != nil { selectedSavedView = nil }
             }
         }
     }
@@ -19,8 +22,20 @@ final class Selection {
     /// Setting this clears selectedProject so the two modes are mutually exclusive.
     var selectedSavedView: SavedView? {
         didSet {
+            if selectedSavedView != nil { showsInbox = false }
             if selectedSavedView?.persistentModelID != oldValue?.persistentModelID {
                 if selectedSavedView != nil { selectedProject = nil }
+                selectedIssue = nil
+            }
+        }
+    }
+    /// The due-date Inbox is open in the content column. Mutually exclusive with a
+    /// project and a saved view; picking a ticket inside it leaves it open.
+    var showsInbox = false {
+        didSet {
+            if showsInbox && !oldValue {
+                selectedProject = nil
+                selectedSavedView = nil
                 selectedIssue = nil
             }
         }
@@ -33,6 +48,7 @@ final class Selection {
     func reveal(_ issue: Issue) {
         selectedSavedView = nil
         if let project = issue.project {
+            showsInbox = false
             selectedProject = project   // clears selectedIssue only if the project changes
         }
         selectedIssue = issue

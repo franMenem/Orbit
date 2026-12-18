@@ -46,6 +46,11 @@ struct SidebarView: View {
             // SavedViewRow already does in this same List — one single,
             // consistent selection mechanism for every row.
             List {
+                InboxSidebarRow()
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+
                 HStack(spacing: 4) {
                     SectionCaps(text: "Workspaces")
                     Spacer(minLength: 4)
@@ -120,7 +125,7 @@ struct SidebarView: View {
         }
         .onAppear {
             let firstProject = SeedData.ensureSeed(context)
-            if selection.selectedProject == nil {
+            if selection.selectedProject == nil && selection.selectedSavedView == nil && !selection.showsInbox {
                 selection.selectedProject = firstProject
             }
         }
