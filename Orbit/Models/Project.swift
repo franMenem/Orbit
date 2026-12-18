@@ -17,6 +17,13 @@ final class Project {
         (issues ?? []).live
     }
 
+    /// True when the project has at least one live issue and every one is
+    /// Done or Cancelled.
+    var isComplete: Bool {
+        let issues = unwrappedIssues
+        return !issues.isEmpty && issues.allSatisfy { $0.status == .done || $0.status == .cancelled }
+    }
+
     init(name: String = "New Project") {
         self.name = name
     }

@@ -385,6 +385,13 @@ private struct ProjectRow: View {
                     .font(Nocturne.Font_.inter(12.5))
                     .foregroundStyle(isSelected ? Nocturne.text : Nocturne.Neutral.n500)
                     .lineLimit(1)
+                if project.isComplete {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(IssueStatus.done.color)
+                        .help("Todos los tickets están cerrados")
+                        .accessibilityLabel("Completo")
+                }
                 Spacer(minLength: 4)
             }
             if !project.details.isEmpty {
