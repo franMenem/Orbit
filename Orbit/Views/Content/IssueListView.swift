@@ -107,6 +107,7 @@ struct IssueListView: View {
                     .focusable()
                     .focused($listFocused)
                     .focusEffectDisabled()
+                    #if os(macOS)
                     .onMoveCommand { direction in
                         switch direction {
                         case .up: moveSelection(.previous)
@@ -120,6 +121,7 @@ struct IssueListView: View {
                             showDeleteConfirm = true
                         }
                     }
+                    #endif
                     // Keep the selected issue in view — especially a freshly
                     // created one, which would otherwise be off-screen.
                     // `initial: true`: the list is built from scratch when arriving from the

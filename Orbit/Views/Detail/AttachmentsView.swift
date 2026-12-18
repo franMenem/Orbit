@@ -210,7 +210,9 @@ private struct AttachmentRow: View {
         let name = attachment.filename.isEmpty ? "file" : attachment.filename
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         try? data.write(to: tmp)
+        #if os(macOS)
         NSWorkspace.shared.open(tmp)
+        #endif
     }
 }
 
@@ -253,9 +255,9 @@ struct ImagePreviewSheet: View {
             Rectangle().fill(Nocturne.border).frame(height: 1)
 
             // Image
-            if let data = attachment.data, let img = NSImage(data: data) {
+            if let data = attachment.data, let img = Image(imageData: data) {
                 ScrollView([.horizontal, .vertical]) {
-                    Image(nsImage: img)
+                    img
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: 900, maxHeight: 700)
@@ -275,6 +277,8 @@ struct ImagePreviewSheet: View {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent(attachment.filename.isEmpty ? "preview" : attachment.filename)
         try? data.write(to: tmp)
+        #if os(macOS)
         NSWorkspace.shared.open(tmp)
+        #endif
     }
 }

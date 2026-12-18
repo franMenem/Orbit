@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+#endif
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
@@ -122,6 +124,7 @@ private struct IssueEditorView: View {
     // naturally reinstalls (with the right `issue` captured) whenever the
     // selected issue changes, and tears down when the panel closes.
     private func installPasteMonitor() {
+        #if os(macOS)
         guard pasteMonitor == nil else { return }
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -137,13 +140,16 @@ private struct IssueEditorView: View {
             attachPastedImage(imported)
             return nil
         }
+        #endif
     }
 
     private func removePasteMonitor() {
+        #if os(macOS)
         if let pasteMonitor {
             NSEvent.removeMonitor(pasteMonitor)
         }
         pasteMonitor = nil
+        #endif
     }
 
     /// Turns one image found on the general pasteboard into an issue-level
@@ -718,8 +724,8 @@ private struct CommentImageInline: View {
 
     var body: some View {
         Group {
-            if let data = attachment.data, let img = NSImage(data: data) {
-                Image(nsImage: img)
+            if let data = attachment.data, let img = Image(imageData: data) {
+                img
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: maxHeight)
@@ -777,6 +783,7 @@ private struct CommentComposer: View {
                     .strokeBorder(isFocused ? Nocturne.accent : Nocturne.border, lineWidth: isFocused ? 1.5 : 1)
             )
             .animation(.easeInOut(duration: 0.12), value: isFocused)
+            #if os(macOS)
             .onPasteCommand(of: [
                 UTType.png.identifier,
                 UTType.tiff.identifier,
@@ -790,6 +797,7 @@ private struct CommentComposer: View {
                     }
                 }
             }
+            #endif
 
             if !pendingImages.isEmpty {
                 HStack(spacing: 8) {
@@ -832,8 +840,8 @@ private struct PendingCommentImageThumb: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            if let img = NSImage(data: pending.data) {
-                Image(nsImage: img)
+            if let img = Image(imageData: pending.data) {
+                img
                     .resizable()
                     .scaledToFill()
                     .frame(width: 56, height: 56)

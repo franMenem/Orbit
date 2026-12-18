@@ -205,7 +205,9 @@ private struct DetailPanelOverlay: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: selection.selectedIssue)
+        #if os(macOS)
         .onExitCommand { close() }
+        #endif
     }
 
     private func close() {
@@ -271,7 +273,11 @@ private struct TitleBar: View {
         .frame(maxWidth: .infinity)
         // The window has no native title bar (traffic lights hidden), so the bar
         // itself is the drag handle. Controls above it keep their own clicks.
+        #if os(macOS)
         .background(Nocturne.titlebar.gesture(WindowDragGesture()))
+        #else
+        .background(Nocturne.titlebar)
+        #endif
         .overlay(alignment: .bottom) {
             Rectangle().fill(Nocturne.border).frame(height: 1)
         }
@@ -437,6 +443,8 @@ private struct WindowConfigurator: NSViewRepresentable {
 // Full screen: macOS shows its own titlebar reveal there, so we step aside:
 // buttons are restored to AppKit defaults and the hot zone is disabled.
 
+#endif
+
 @MainActor
 @Observable
 final class TitleBarChrome {
@@ -446,6 +454,7 @@ final class TitleBarChrome {
     var revealedInset: CGFloat = 16 + 2 * 20 + 14 + 12
 }
 
+#if os(macOS)
 @MainActor
 final class WindowChromeController: NSObject {
     private let chrome: TitleBarChrome

@@ -49,8 +49,14 @@ final class IssueSnapshotExporter {
     static let logger = Logger(subsystem: "com.fran.Orbit", category: "IssueSnapshotExporter")
 
     static var defaultExportURL: URL {
+        #if os(macOS)
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Orbit/Export/issues.json")
+        #else
+        // iOS has no home directory: use the app's own Application Support.
+        ContainerFactory.dedicatedStoreURL().deletingLastPathComponent()
+            .appendingPathComponent("Export/issues.json")
+        #endif
     }
 
     let exportURL: URL

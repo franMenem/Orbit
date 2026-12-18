@@ -46,8 +46,14 @@ final class StructureSnapshotExporter {
     static let logger = Logger(subsystem: "com.fran.Orbit", category: "StructureSnapshotExporter")
 
     static var defaultExportURL: URL {
+        #if os(macOS)
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Orbit/Export/structure.json")
+        #else
+        // iOS has no home directory: use the app's own Application Support.
+        ContainerFactory.dedicatedStoreURL().deletingLastPathComponent()
+            .appendingPathComponent("Export/structure.json")
+        #endif
     }
 
     let exportURL: URL

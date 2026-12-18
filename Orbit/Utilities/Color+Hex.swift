@@ -1,4 +1,9 @@
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 extension Color {
     init(hex: String) {
@@ -16,8 +21,14 @@ extension Color {
     }
 
     func toHex() -> String {
+        #if canImport(AppKit)
         guard let components = NSColor(self).usingColorSpace(.sRGB)?.cgColor.components,
               components.count >= 3 else { return "#8E8E93" }
+        #else
+        guard let components = UIColor(self).cgColor.converted(
+                  to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components,
+              components.count >= 3 else { return "#8E8E93" }
+        #endif
         let r = Int(components[0] * 255)
         let g = Int(components[1] * 255)
         let b = Int(components[2] * 255)

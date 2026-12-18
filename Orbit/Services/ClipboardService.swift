@@ -1,4 +1,8 @@
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import Foundation
 
 /// Builds a clipboard package designed for pasting into AI chat tools
@@ -34,6 +38,7 @@ enum ClipboardService {
     }
 
     /// Copies the full issue to the system pasteboard in a form optimised for AI tools.
+#if os(macOS)
     @discardableResult
     static func copyIssueForAI(_ issue: Issue) -> CopyResult {
         let pasteboard = NSPasteboard.general
@@ -109,6 +114,42 @@ enum ClipboardService {
         pasteboard.setString(buildMarkdown(for: issue), forType: .string)
         return CopyResult(imageCount: 0, nonImageCount: 0)
     }
+#else
+    @discardableResult
+    static func copyIssueForAI(_ issue: Issue) -> CopyResult {
+        let pasteboard = UIPasteboard.general
+        let markdown = buildMarkdown(for: issue)
+        var items: [[String: Any]] = []
+        var textItem: [String: Any] = ["public.utf8-plain-text": markdown]
+
+        var firstImage: (data: Data, contentType: String)? = nil
+        var imageCount = 0
+        var nonImageCount = 0
+        for att in issue.attachments ?? [] {
+            guard att.data != nil else { continue }
+            if att.isImage {
+                imageCount += 1
+                if firstImage == nil, let data = att.data { firstImage = (data, att.contentType) }
+            } else {
+                nonImageCount += 1
+            }
+        }
+        if let firstImage, let image = UIImage(data: firstImage.data) {
+            if let png = image.pngData() { textItem["public.png"] = png }
+        }
+        items.append(textItem)
+        pasteboard.setItems(items)
+
+        return CopyResult(imageCount: imageCount, nonImageCount: nonImageCount)
+    }
+
+    /// Copies ONLY the markdown text — no images, no files.
+    @discardableResult
+    static func copyIssueAsMarkdown(_ issue: Issue) -> CopyResult {
+        UIPasteboard.general.string = buildMarkdown(for: issue)
+        return CopyResult(imageCount: 0, nonImageCount: 0)
+    }
+#endif
 
     // MARK: - Markdown builder
 

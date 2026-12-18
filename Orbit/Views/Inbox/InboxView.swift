@@ -1,6 +1,10 @@
 import SwiftUI
 import SwiftData
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import Combine
 
 // MARK: - Day clock
@@ -14,9 +18,15 @@ private struct DayClock: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in refresh() }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: Self.appDidBecomeActive)) { _ in refresh() }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in refresh() }
     }
+
+    #if canImport(AppKit)
+    private static let appDidBecomeActive = NSApplication.didBecomeActiveNotification
+    #else
+    private static let appDidBecomeActive = UIApplication.didBecomeActiveNotification
+    #endif
 
     private func refresh() {
         let now = DayStamp(Date(), calendar: calendar)
@@ -84,6 +94,7 @@ struct InboxView: View {
                 .focusable()
                 .focused($listFocused)
                 .focusEffectDisabled()
+                #if os(macOS)
                 .onMoveCommand { direction in
                     switch direction {
                     case .up: moveSelection(.previous, sections: sections, issuesByID: issuesByID)
@@ -91,6 +102,7 @@ struct InboxView: View {
                     default: break
                     }
                 }
+                #endif
                 // Keep the selected ticket in view while moving with the keys.
                 .onChange(of: selection.selectedIssue, initial: true) {
                     guard let id = selection.selectedIssue?.id, issuesByID[id] != nil else { return }

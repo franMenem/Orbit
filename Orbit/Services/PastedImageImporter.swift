@@ -1,5 +1,10 @@
+#if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import Foundation
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// Shared image-paste helper. Backs two different entry points:
@@ -64,6 +69,7 @@ enum PastedImageImporter {
     /// then the first file URL that points at an image. Used by the ⌘V key
     /// monitor rather than `.onPasteCommand`, which never fires for the
     /// Attachments section (see the file-level doc comment above).
+#if os(macOS)
     static func importFromGeneralPasteboard() -> Imported? {
         let pasteboard = NSPasteboard.general
 
@@ -94,6 +100,25 @@ enum PastedImageImporter {
               let rep = NSBitmapImageRep(data: tiff) else { return nil }
         return rep.representation(using: .png, properties: [:])
     }
+#else
+    static func importFromGeneralPasteboard() -> Imported? {
+        let pasteboard = UIPasteboard.general
+        if let data = pasteboard.data(forPasteboardType: UTType.png.identifier) {
+            return Imported(data: data, contentType: UTType.png.identifier)
+        }
+        if let data = pasteboard.data(forPasteboardType: UTType.tiff.identifier) {
+            return Imported(data: data, contentType: UTType.tiff.identifier)
+        }
+        if let image = pasteboard.image, let data = image.pngData() {
+            return Imported(data: data, contentType: UTType.png.identifier)
+        }
+        return nil
+    }
+
+    static func normalizedPNG(from data: Data) -> Data? {
+        UIImage(data: data)?.pngData()
+    }
+#endif
 
     /// "Pasted image HH.mm.ss.png" — shared naming convention for every
     /// pasted image, whether it lands on an issue's attachments or a
@@ -102,5 +127,18 @@ enum PastedImageImporter {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH.mm.ss"
         return "Pasted image \(formatter.string(from: .now)).png"
+    }
+}
+
+extension Image {
+    /// Decodes `data` with the platform image type (NSImage / UIImage); nil if undecodable.
+    init?(imageData data: Data) {
+        #if canImport(AppKit)
+        guard let image = NSImage(data: data) else { return nil }
+        self.init(nsImage: image)
+        #else
+        guard let image = UIImage(data: data) else { return nil }
+        self.init(uiImage: image)
+        #endif
     }
 }

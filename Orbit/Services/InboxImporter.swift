@@ -193,8 +193,14 @@ final class InboxImporter {
     /// `~/Library/Application Support/Orbit/Inbox` — the app is NOT sandboxed,
     /// so `homeDirectoryForCurrentUser` is the real home (the same one the API uses).
     static var defaultInboxURL: URL {
+        #if os(macOS)
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Orbit/Inbox", isDirectory: true)
+        #else
+        // iOS has no shared home directory: use the app's own Application Support.
+        ContainerFactory.dedicatedStoreURL().deletingLastPathComponent()
+            .appendingPathComponent("Inbox", isDirectory: true)
+        #endif
     }
 
     /// The OrbitTests target uses the app as its test host: on launch, the UI must NOT

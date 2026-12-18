@@ -85,10 +85,15 @@ enum ContainerFactory {
     /// Without this entitlement, any CKContainer call hard-crashes at the OS
     /// level — it cannot be caught by Swift do/catch.
     static func hasCloudKitEntitlement() -> Bool {
+        #if os(macOS)
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
         let key = "com.apple.developer.icloud-container-identifiers" as CFString
         let value = SecTaskCopyValueForEntitlement(task, key, nil)
         return value != nil
+        #else
+        // SecTask is macOS-only; the iOS build stays on the local store.
+        return false
+        #endif
     }
 
     // MARK: - Private
