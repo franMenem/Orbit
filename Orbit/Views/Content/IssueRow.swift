@@ -60,6 +60,7 @@ struct IssueRow: View {
         )
         .animation(.easeInOut(duration: 0.12), value: isHoveringRow)
         .onHover { isHoveringRow = $0 }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     // MARK: - Title

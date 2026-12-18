@@ -220,6 +220,7 @@ private struct InboxRow: View {
         )
         .animation(.easeInOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
-
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
