@@ -38,17 +38,18 @@ private struct IssueDeleteDialog: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        // The issue comes from `presenting:` because dismissing clears `pending`, possibly before the button action runs.
         content.confirmationDialog(
             title,
-            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-            titleVisibility: .visible
-        ) {
+            isPresented: Binding(get: { pending?.isLive == true }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible,
+            presenting: pending
+        ) { issue in
             Button("Delete", role: .destructive) {
-                guard let issue = pending else { return }
                 pending = nil
                 IssueDeletion.delete(issue, selection: selection, context: context)
             }
-        } message: {
+        } message: { _ in
             Text("This action cannot be undone.")
         }
     }
