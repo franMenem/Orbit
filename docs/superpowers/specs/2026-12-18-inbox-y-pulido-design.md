@@ -50,3 +50,13 @@ En la barra lateral, al lado del nombre del proyecto, aparece un tilde cuando el
 ## Fuera de alcance
 
 Cambios de estado en el Inbox, historial de avisos, marcar como leído y push a `origin`. El push se hace después de esta rama.
+
+## Verificación
+
+18 dic 2026, en la app instalada (build Release), con Fran:
+
+- Selección en la lista, en Papel y en Nocturne: sin azul; click en cualquier parte de la fila; ↑/↓ mueven la selección (la primera versión, con `List`, no las recibía: se pasó a `ScrollView` + `LazyVStack`); ⌫ pide confirmar; menú contextual y botón de IA andan; encabezados fijos; escribir en el detalle no mueve la lista.
+- Tilde: aparece al pasar a Done el último ticket abierto y se va al reabrir uno.
+- Inbox: grupos y textos correctos, vencidos en rojo, número en la barra lateral, click abre el detalle sin salir del Inbox, un ticket pasado a Done desaparece, ocultar y mostrar la barra lateral no saca del Inbox.
+- Sin verificar a mano: tocar un aviso con el Inbox abierto (cubierto por el test `revealLeavesInbox`).
+- Tests: 155, `** TEST SUCCEEDED **`.

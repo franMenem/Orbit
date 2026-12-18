@@ -19,6 +19,8 @@ Orbit organizes work in a simple hierarchy — **Workspace → Project → Issue
 - **Paste-to-attach** — paste an image from the clipboard straight into an issue as an attachment
 - **Daily summary notification** — a morning notice with how many issues are in Todo and In Progress
 - **Due date reminders** — a notice the day before and the day an issue is due; clicking it opens the issue
+- **Inbox** — every open issue with a due date, grouped into overdue, today, tomorrow, the next 7 days and later
+- **Completed projects** — a check next to a project whose issues are all done or cancelled
 
 ## Tech Stack
 
