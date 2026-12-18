@@ -1,11 +1,11 @@
 import SwiftUI
 import SwiftData
 
-/// Presentational row for the List view. Reads an Issue; tap is handled by the parent List.
+/// Presentational row for the List view. Reads an Issue; selecting on tap is handled by the parent list.
 ///
 /// Nocturne structure: [status glyph] [title + metadata] [AI button] [code].
 /// Selection is drawn by this view itself (accentSel fill + 2px accent bar) —
-/// the parent List suppresses its native highlight via `.listRowBackground(.clear)`.
+/// the parent list has no native selection (no `List(selection:)`), so no system-blue highlight.
 struct IssueRow: View {
     let issue: Issue
     @Environment(Selection.self) private var selection

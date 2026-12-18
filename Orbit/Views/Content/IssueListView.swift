@@ -4,7 +4,9 @@ import SwiftData
 /// List of issues. Receives pre-filtered, pre-sorted [Issue] from ContentPaneView.
 /// Grouped by IssueStatus (one section per status with ≥1 issue, ordered by
 /// `sortOrder`), with a sticky, collapsible header per group.
-/// Arrow-key navigation via List(selection:); ⌫/Delete with confirmationDialog.
+/// Selection is hand-rolled so the system-blue highlight never shows: rows select on
+/// tap, the focused list handles ↑/↓ (`onMoveCommand`) and ⌫ (`onDeleteCommand`,
+/// with confirmationDialog). `IssueRow` draws the theme selection itself.
 struct IssueListView: View {
     /// Pre-filtered issues from the parent. May be stale (an importer delete can
     /// land between parent and child renders), so everything below reads `issues`,
@@ -21,6 +23,7 @@ struct IssueListView: View {
     /// (e.g. a notification tap reveals another ticket).
     @State private var issuePendingDelete: Issue?
     @State private var collapsedGroups: Set<IssueStatus> = []
+    @FocusState private var listFocused: Bool
 
     /// Statuses present in `issues`, ordered by `IssueStatus.sortOrder`.
     private var groupedStatuses: [IssueStatus] {
@@ -50,15 +53,18 @@ struct IssueListView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
-                    List(selection: $sel.selectedIssue) {
+                    List {
                         ForEach(groupedStatuses, id: \.self) { status in
                             let groupIssues = issuesByStatus[status] ?? []
                             Section {
                                 if !collapsedGroups.contains(status) {
                                     ForEach(groupIssues) { issue in
                                         IssueRow(issue: issue)
-                                            .tag(issue)
                                             .id(issue.id)
+                                            .onTapGesture {
+                                                selection.selectedIssue = issue
+                                                listFocused = true
+                                            }
                                             .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
                                             .listRowBackground(Color.clear)
                                             .listRowSeparator(.hidden)
@@ -98,6 +104,16 @@ struct IssueListView: View {
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .background(Nocturne.bg)
+                    .focusable()
+                    .focused($listFocused)
+                    .focusEffectDisabled()
+                    .onMoveCommand { direction in
+                        switch direction {
+                        case .up: moveSelection(.previous)
+                        case .down: moveSelection(.next)
+                        default: break
+                        }
+                    }
                     .onDeleteCommand {
                         if let issue = selection.selectedIssue {
                             issuePendingDelete = issue
@@ -106,8 +122,12 @@ struct IssueListView: View {
                     }
                     // Keep the selected issue in view — especially a freshly
                     // created one, which would otherwise be off-screen.
-                    .onChange(of: selection.selectedIssue) {
-                        guard let id = selection.selectedIssue?.id else { return }
+                    // `initial: true`: the list is built from scratch when arriving from the
+                    // Inbox, a saved view or a notification tap, and the ticket must be in view.
+                    .onChange(of: selection.selectedIssue, initial: true) {
+                        guard let id = selection.selectedIssue?.id,
+                              issues.contains(where: { $0.id == id }) else { return }
+                        listFocused = true
                         withAnimation(.easeInOut(duration: 0.2)) {
                             proxy.scrollTo(id, anchor: .center)
                         }
@@ -129,6 +149,16 @@ struct IssueListView: View {
     private var deleteDialogTitle: String {
         let title = issuePendingDelete.flatMap { $0.isLive ? $0.title : nil } ?? ""
         return "Delete \"\(title.isEmpty ? "Untitled" : title)\"?"
+    }
+
+    private func moveSelection(_ step: ListStep) {
+        let groups = groupedStatuses.map { status in
+            (status: status, ids: (issuesByStatus[status] ?? []).map(\.id))
+        }
+        let order = IssueListNavigation.visibleOrder(groups: groups, collapsed: collapsedGroups)
+        guard let id = IssueListNavigation.neighbor(of: selection.selectedIssue?.id, in: order, step: step),
+              let issue = issues.first(where: { $0.id == id }) else { return }
+        selection.selectedIssue = issue
     }
 
     private func toggleCollapse(_ status: IssueStatus) {
