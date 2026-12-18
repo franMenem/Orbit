@@ -248,7 +248,7 @@ private struct TimelineRow: View {
 
     @State private var isHovering = false
 
-    private var isClosed: Bool { issue.status == .done || issue.status == .cancelled }
+    private var isClosed: Bool { issue.status.isClosed }
 
     private var titleColor: Color {
         if issue.title.isEmpty { return Nocturne.textDim }

@@ -34,7 +34,7 @@ extension DueSoonItem {
         guard issue.isLive,
               let project = issue.project, project.isLive,
               let workspace = project.workspace, workspace.isLive,
-              issue.status != .done, issue.status != .cancelled,
+              !issue.status.isClosed,
               let due = issue.dueDate
         else { return nil }
         return DueSoonItem(issueID: issue.id, code: issue.code,

@@ -20,7 +20,7 @@ enum IssueFiltering {
 
     private static func matches(_ issue: Issue, _ filter: FilterState) -> Bool {
         // Quick "open" toggle: hide Done + Cancelled
-        if filter.hideCompleted, issue.status == .done || issue.status == .cancelled {
+        if filter.hideCompleted, issue.status.isClosed {
             return false
         }
         // Status: empty set = no constraint (OR within category)

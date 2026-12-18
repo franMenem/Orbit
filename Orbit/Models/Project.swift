@@ -21,7 +21,7 @@ final class Project {
     /// Done or Cancelled.
     var isComplete: Bool {
         let issues = unwrappedIssues
-        return !issues.isEmpty && issues.allSatisfy { $0.status == .done || $0.status == .cancelled }
+        return !issues.isEmpty && issues.allSatisfy { $0.status.isClosed }
     }
 
     init(name: String = "New Project") {

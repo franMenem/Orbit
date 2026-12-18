@@ -85,7 +85,7 @@ private struct ProjectHeader: View {
 
     /// "Closed" in the summary groups Done + Cancelled (README §3: "1 closed").
     private var closedCount: Int {
-        issues.filter { $0.status == .done || $0.status == .cancelled }.count
+        issues.filter { $0.status.isClosed }.count
     }
 
     /// Progress ring criterion: numerator = `.done` only. Cancelled

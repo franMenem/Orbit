@@ -26,7 +26,7 @@ nonisolated enum NotificationPlanner {
 
         var reminders: [PlannedNotice] = []
         if toggles.due {
-            for issue in issues where issue.status != .done && issue.status != .cancelled {
+            for issue in issues where !issue.status.isClosed {
                 guard let dueDay = issue.dueDay else { continue }
                 let body = dueBody(for: issue, dueDay: dueDay, calendar: calendar)
                 let candidates: [(NoticeKind, String, String, DayStamp)] = [
@@ -89,7 +89,7 @@ nonisolated extension NotificationPlanner {
                   let issueID = notice.issueID,
                   let storedDay = notice.dueDay,
                   let issue = issues.first(where: { $0.id == issueID }),
-                  issue.status != .done, issue.status != .cancelled,
+                  !issue.status.isClosed,
                   issue.dueDay == storedDay
             else { return false }
             let today = DayStamp(now, calendar: calendar)

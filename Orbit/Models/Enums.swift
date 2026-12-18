@@ -7,6 +7,9 @@ enum IssueStatus: String, Codable, CaseIterable, Hashable {
     case done
     case cancelled
 
+    /// The one definition of "closed": Done or Cancelled.
+    nonisolated var isClosed: Bool { self == .done || self == .cancelled }
+
     var displayName: String {
         switch self {
         case .backlog:    "Backlog"

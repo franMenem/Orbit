@@ -18,7 +18,7 @@ struct IssueRow: View {
     }
 
     private var isClosed: Bool {
-        issue.status == .done || issue.status == .cancelled
+        issue.status.isClosed
     }
 
     private var titleColor: Color {
