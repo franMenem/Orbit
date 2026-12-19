@@ -204,8 +204,11 @@ avisos no pueden abrir el ticket al tocarlos. Descartado.
 - Identificador estable por ticket y tipo, para que reprogramar nunca duplique.
 - Cambiar la fecha, terminar, cancelar o borrar el ticket hace que en el
   siguiente recálculo sus avisos pendientes desaparezcan o se muevan.
-- Un aviso ya entregado se retira del Centro de Notificaciones cuando deja de
-  ser cierto:
+- El resumen diario que ya llegó queda en el Centro de notificaciones hasta que
+  lo reemplaza el del día siguiente, aunque cambie la cantidad. Los avisos de
+  vencimiento que ya llegaron se retiran si el ticket se cierra, se borra o le
+  cambian la fecha. En concreto, un aviso de vencimiento ya entregado se retira
+  cuando deja de ser cierto:
   - el ticket se terminó, canceló o borró;
   - la fecha del ticket ya no es el día que el aviso lleva guardado;
   - es un "Vence mañana" y ya llegó el día de vencimiento;

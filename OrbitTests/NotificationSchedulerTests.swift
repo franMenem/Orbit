@@ -243,7 +243,7 @@ struct NotificationSchedulerTests {
         #expect(await center.removedDeliveredIDs == [dueID(id, "tomorrow")])
     }
 
-    @Test func staleDeliveredSummaryIsWithdrawn() async {
+    @Test func deliveredSummaryWithDifferentCountIsKept() async {
         let three = [facts(), facts(), facts()]
         let delivered = plan(three, now: at(2026, 12, 17, 7, 0)).map(\.stored)
         #expect(delivered.first?.count == 3)
@@ -254,7 +254,49 @@ struct NotificationSchedulerTests {
 
         await scheduler.recalculateAndWait()
 
+        #expect(await center.removedDeliveredIDs.isEmpty)
+    }
+
+    @Test func deliveredSummaryIsWithdrawnWhenToggledOff() async {
+        let delivered = plan([facts(), facts()], now: at(2026, 12, 17, 7, 0)).map(\.stored)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        let off = NotificationToggles(summary: false, due: true)
+        let scheduler = makeScheduler(center, InputBox([facts()], off),
+                                      now: at(2026, 12, 17, 10, 0))
+
+        await scheduler.recalculateAndWait()
+
         #expect(await center.removedDeliveredIDs == ["orbit.summary"])
+    }
+
+    @Test func deliveredReminderForClosedTicketIsWithdrawn() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueTomorrow }.map(\.stored)
+        #expect(delivered.count == 1)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        let scheduler = makeScheduler(center, InputBox([facts(id, .done, due: dec18)], both),
+                                      now: at(2026, 12, 17, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "tomorrow")])
+    }
+
+    @Test func deliveredReminderWithChangedDueDateIsWithdrawn() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueTomorrow }.map(\.stored)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        let scheduler = makeScheduler(center, InputBox([facts(id, due: dec19)], both),
+                                      now: at(2026, 12, 17, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "tomorrow")])
     }
 
     @Test func overlappingRequestsEndOnNewestPlan() async {

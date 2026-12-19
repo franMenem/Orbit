@@ -80,9 +80,10 @@ nonisolated extension NotificationPlanner {
                             calendar: Calendar, toggles: NotificationToggles) -> Bool {
         switch notice.kind {
         case .summary:
-            guard toggles.summary else { return false }
-            let count = issues.filter { $0.status == .todo || $0.status == .inProgress }.count
-            return notice.count == count
+            // A delivered summary stays in Notification Center until the next
+            // day's summary (same identifier) replaces it, even if the count
+            // has changed since. Only turning the summary off withdraws it.
+            return toggles.summary
 
         case .dueTomorrow, .dueToday:
             guard toggles.due,

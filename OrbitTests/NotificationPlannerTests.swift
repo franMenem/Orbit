@@ -201,11 +201,11 @@ struct NotificationPlannerTests {
                                         calendar: cal, toggles: toggles ?? both)
     }
 
-    @Test func summaryTrueOnlyWhileCountMatches() {
+    @Test func summaryStaysTrueWhenTheCountChanges() {
         let notice = stored(.summary, count: 3)
         #expect(stillTrue(notice, [issue(.todo), issue(.todo), issue(.inProgress)]))
-        #expect(!stillTrue(notice, [issue(.todo), issue(.inProgress)]))
-        #expect(!stillTrue(notice, [issue(.backlog), issue(.done)]))
+        #expect(stillTrue(notice, [issue(.todo), issue(.inProgress)]))
+        #expect(stillTrue(notice, [issue(.backlog), issue(.done)]))
     }
 
     @Test func toggleOffMakesItsKindFalse() {
