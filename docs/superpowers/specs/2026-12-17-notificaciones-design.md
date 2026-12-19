@@ -209,7 +209,10 @@ avisos no pueden abrir el ticket al tocarlos. Descartado.
   08:00. Así, recalcular tras un cambio de cantidad nunca pisa el resumen que ya
   llegó hoy. Ese resumen queda en el Centro de notificaciones hasta que llega el
   del día siguiente (el anterior se retira entonces), aunque cambie la
-  cantidad. El identificador antiguo `orbit.summary` (repetitivo) se elimina una
+  cantidad. Si nada lo reemplaza (por ejemplo, la cantidad bajó a 0), un resumen
+  entregado con más de un día de antigüedad se retira igualmente. Como los
+  resúmenes se programan 7 días adelante, si Orbit no se abre durante más de una
+  semana dejan de llegar hasta que se abra de nuevo. El identificador antiguo `orbit.summary` (repetitivo) se elimina una
   vez, pendiente y entregado. Los avisos de
   vencimiento que ya llegaron se retiran si el ticket se cierra, se borra o le
   cambian la fecha. En concreto, un aviso de vencimiento ya entregado se retira

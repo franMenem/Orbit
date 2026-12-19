@@ -215,6 +215,65 @@ struct NotificationSchedulerTests {
         #expect(await center.delivered().map(\.id) == [summaryID(dec17)])
     }
 
+    @Test func clockGoingBackNeverReAddsADeliveredSummary() async {
+        let box = InputBox([facts(), facts()], both)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(plan(box.issues, now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 })
+        // The clock reads 06:00 on the 17th although the 17th's summary was delivered.
+        let scheduler = makeScheduler(center, box, now: at(2026, 12, 17, 6, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.addedWhileDeliveredIDs.isEmpty)
+        #expect(!(await center.addedIDs.contains(summaryID(dec17))))
+        #expect(await center.delivered().map(\.id) == [summaryID(dec17)])
+    }
+
+    @Test func clockGoingBackWithACountChangeKeepsTheDeliveredSummary() async {
+        let box = InputBox([facts(), facts()], both)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(plan(box.issues, now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 })
+        let scheduler = makeScheduler(center, box, now: at(2026, 12, 17, 6, 0))
+        await scheduler.recalculateAndWait()
+
+        box.issues = [facts()]
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.addedWhileDeliveredIDs.isEmpty)
+        #expect(await center.delivered().map(\.id) == [summaryID(dec17)])
+    }
+
+    @Test func skippedDeliveredIDIsNotTreatedAsADroppedAdd() async {
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(plan([facts()], now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 })
+        let scheduler = makeScheduler(center, InputBox([facts()], both),
+                                      now: at(2026, 12, 17, 6, 0))
+
+        await scheduler.recalculateAndWait()
+
+        // Skipped, not attempted: no add, no retry, and the other days are scheduled.
+        #expect(!(await center.addedIDs.contains(summaryID(dec17))))
+        #expect(await center.addedIDs.count == 6)
+        #expect(await center.pendingSorted().count == 6)
+    }
+
+    @Test func deliveredSummaryMoreThanADayOldIsWithdrawnWhenNoneReplacesIt() async {
+        let old = plan([facts()], now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 }
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(old)
+        // Count dropped to 0: the planner emits no summaries any more.
+        let scheduler = makeScheduler(center, InputBox([facts(UUID(), .done)], both),
+                                      now: at(2026, 12, 19, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [summaryID(dec17)])
+    }
+
     @Test func newerDeliveredSummaryWithdrawsTheOlderOne() async {
         let seeded = plan([facts()], now: at(2026, 12, 16, 7, 0)).map(\.stored)
         let yesterday = seeded.filter { $0.fireDay == dec17 }

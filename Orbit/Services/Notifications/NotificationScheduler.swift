@@ -106,7 +106,12 @@ final class NotificationScheduler {
         // Adds. Same id replaces, so a changed notice is never removed first.
         let pendingFingerprints = Dictionary(pending.map { ($0.id, $0.fingerprint) },
                                              uniquingKeysWith: { _, last in last })
+        // Never add an id that is delivered right now: the centre would drop the
+        // delivered one. The planner's `moment > now` filter does not cover a
+        // clock or time zone that went backwards, so check the centre afresh.
+        let deliveredIDs = Set((await center.delivered()).map(\.id))
         for notice in plan where pendingFingerprints[notice.id] != notice.fingerprint {
+            if deliveredIDs.contains(notice.id) { continue }
             do {
                 try await center.add(notice)
             } catch {
@@ -116,13 +121,14 @@ final class NotificationScheduler {
 
         // Withdraw delivered notices that are no longer true. Delivered
         // summaries are judged apart: one stays until a newer one arrives, so
-        // only the legacy one, a toggled-off one or one with a newer delivered
-        // summary goes. Pending legacy summaries were removed above (never in the plan).
+        // only the legacy one, a toggled-off one, one with a newer delivered
+        // summary or one more than a day old goes (none may come to replace it). Pending legacy summaries were removed above (never in the plan).
+        let yesterday = DayStamp(now, calendar: calendar).adding(days: -1, calendar: calendar)
         let newestSummary = delivered.filter { $0.kind == .summary }.compactMap(\.fireDay).max()
         let staleDelivered = delivered.filter { notice in
             if notice.kind == .summary {
                 guard input.toggles.summary, let day = notice.fireDay else { return true }
-                return day < (newestSummary ?? day)
+                return day < yesterday || day < (newestSummary ?? day)
             }
             return !stillTrue(notice)
         }.map(\.id)
@@ -133,7 +139,8 @@ final class NotificationScheduler {
                                    uniquingKeysWith: { _, last in last })
         let later = self.now()
         let missing = plan.filter {
-            confirmed[$0.id] != $0.fingerprint
+            !deliveredIDs.contains($0.id)
+                && confirmed[$0.id] != $0.fingerprint
                 && !NotificationPlanner.hasPassed($0.stored, now: later, calendar: calendar)
         }.map(\.id)
         if !missing.isEmpty {
