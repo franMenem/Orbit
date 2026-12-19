@@ -3,9 +3,23 @@ import SwiftData
 import os
 
 /// Writes `~/Library/Application Support/Orbit/Export/issues.json`: a snapshot
-/// of all issues, so the local Python API can answer GETs without
-/// opening the SwiftData store.
+/// of all issues (including each issue's comments, oldest first), so the local
+/// Python API can answer GETs without opening the SwiftData store and an
+/// external script can read the comments straight from the file.
 final class IssueSnapshotExporter {
+
+    /// One comment of an issue. Text is exported verbatim; `Comment` has no
+    /// `updatedAt`, so there is no `updated_at` key.
+    struct CommentRow: Encodable {
+        let id: String
+        let text: String
+        let createdAt: String
+
+        enum CodingKeys: String, CodingKey {
+            case id, text
+            case createdAt = "created_at"
+        }
+    }
 
     struct Row: Encodable {
         let code: String
@@ -21,12 +35,15 @@ final class IssueSnapshotExporter {
         let labels: [String]
         let createdAt: String
         let updatedAt: String
+        /// Oldest first; always encoded (empty array when there are none).
+        let comments: [CommentRow]
 
         enum CodingKeys: String, CodingKey {
             case code, title, project, workspace, details, solution, status, priority, labels
             case dueDate = "due_date"
             case createdAt = "created_at"
             case updatedAt = "updated_at"
+            case comments
         }
 
         func encode(to encoder: Encoder) throws {
@@ -43,6 +60,7 @@ final class IssueSnapshotExporter {
             try c.encode(labels, forKey: .labels)
             try c.encode(createdAt, forKey: .createdAt)
             try c.encode(updatedAt, forKey: .updatedAt)
+            try c.encode(comments, forKey: .comments)
         }
     }
 
@@ -109,7 +127,11 @@ final class IssueSnapshotExporter {
             dueDate: issue.dueDate.map(localDateString),
             labels: issue.unwrappedLabels.map(\.name),
             createdAt: isoString(issue.createdAt),
-            updatedAt: isoString(issue.updatedAt))
+            updatedAt: isoString(issue.updatedAt),
+            comments: (issue.comments ?? []).live
+                .sorted { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString
+                                                        : $0.createdAt < $1.createdAt }
+                .map { CommentRow(id: $0.id.uuidString, text: $0.text, createdAt: isoString($0.createdAt)) })
     }
 
     /// "YYYY-MM-DD" in the local calendar (inverse of `InboxImporter.parseLocalDate`).
