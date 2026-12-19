@@ -122,7 +122,7 @@ nonisolated struct StoredNotice: Equatable, Sendable {
     let issueID: UUID?
     let dueDay: DayStamp?
     let count: Int?
-    let fireDay: DayStamp?      // nil for the summary
+    let fireDay: DayStamp?      // nil only for the legacy summary
     let fingerprint: String
 
     init(id: String, kind: NoticeKind, issueID: UUID?, dueDay: DayStamp?,

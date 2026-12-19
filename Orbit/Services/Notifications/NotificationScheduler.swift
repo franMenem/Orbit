@@ -94,8 +94,7 @@ final class NotificationScheduler {
         var passedRemovals: [String] = []
         var otherRemovals: [String] = []
         for notice in pending where !planIDs.contains(notice.id) {
-            if notice.kind != .summary,
-               NotificationPlanner.hasPassed(notice, now: now, calendar: calendar) {
+            if NotificationPlanner.hasPassed(notice, now: now, calendar: calendar) {
                 if !stillTrue(notice) { passedRemovals.append(notice.id) }
             } else {
                 otherRemovals.append(notice.id)
@@ -115,8 +114,18 @@ final class NotificationScheduler {
             }
         }
 
-        // Withdraw delivered notices that are no longer true.
-        let staleDelivered = delivered.filter { !stillTrue($0) }.map(\.id)
+        // Withdraw delivered notices that are no longer true. Delivered
+        // summaries are judged apart: one stays until a newer one arrives, so
+        // only the legacy one, a toggled-off one or one with a newer delivered
+        // summary goes. Pending legacy summaries were removed above (never in the plan).
+        let newestSummary = delivered.filter { $0.kind == .summary }.compactMap(\.fireDay).max()
+        let staleDelivered = delivered.filter { notice in
+            if notice.kind == .summary {
+                guard input.toggles.summary, let day = notice.fireDay else { return true }
+                return day < (newestSummary ?? day)
+            }
+            return !stillTrue(notice)
+        }.map(\.id)
         if !staleDelivered.isEmpty { await center.removeDelivered(ids: staleDelivered) }
 
         // Confirm once. A mismatch is logged, never retried.

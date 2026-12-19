@@ -204,8 +204,13 @@ avisos no pueden abrir el ticket al tocarlos. Descartado.
 - Identificador estable por ticket y tipo, para que reprogramar nunca duplique.
 - Cambiar la fecha, terminar, cancelar o borrar el ticket hace que en el
   siguiente recálculo sus avisos pendientes desaparezcan o se muevan.
-- El resumen diario que ya llegó queda en el Centro de notificaciones hasta que
-  lo reemplaza el del día siguiente, aunque cambie la cantidad. Los avisos de
+- Hay un resumen por día, cada uno con su propio identificador
+  (`orbit.summary.<aaaa-mm-dd>`), programado para los próximos 7 días a las
+  08:00. Así, recalcular tras un cambio de cantidad nunca pisa el resumen que ya
+  llegó hoy. Ese resumen queda en el Centro de notificaciones hasta que llega el
+  del día siguiente (el anterior se retira entonces), aunque cambie la
+  cantidad. El identificador antiguo `orbit.summary` (repetitivo) se elimina una
+  vez, pendiente y entregado. Los avisos de
   vencimiento que ya llegaron se retiran si el ticket se cierra, se borra o le
   cambian la fecha. En concreto, un aviso de vencimiento ya entregado se retira
   cuando deja de ser cierto:

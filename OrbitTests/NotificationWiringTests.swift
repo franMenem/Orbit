@@ -180,13 +180,13 @@ struct NotificationWiringTests {
         let issue = try makeTodo(in: context)
 
         coordinator.start(context: context)
-        let appeared = await waitUntil { await center.pendingSorted().map(\.id).contains("orbit.summary") }
+        let appeared = await waitUntil { await center.pendingSorted().map(\.id).contains { $0.hasPrefix("orbit.summary.") } }
         #expect(appeared)
 
         issue.status = .done
         try context.save()
         let gone = await waitUntil(.milliseconds(3000)) {
-            await center.pendingSorted().map(\.id).contains("orbit.summary") == false
+            await center.pendingSorted().map(\.id).contains { $0.hasPrefix("orbit.summary.") } == false
         }
         #expect(gone)
     }
@@ -199,14 +199,14 @@ struct NotificationWiringTests {
         let coordinator = NotificationCoordinator(center: center, defaults: defaults, debounce: .seconds(600))
         _ = try makeTodo(in: context)
         coordinator.start(context: context)
-        let appeared = await waitUntil { await center.pendingSorted().map(\.id).contains("orbit.summary") }
+        let appeared = await waitUntil { await center.pendingSorted().map(\.id).contains { $0.hasPrefix("orbit.summary.") } }
         #expect(appeared)
 
         defaults.set(false, forKey: NotificationPrefs.summaryKey)
         coordinator.settingsChanged()
 
         let gone = await waitUntil {
-            await center.pendingSorted().map(\.id).contains("orbit.summary") == false
+            await center.pendingSorted().map(\.id).contains { $0.hasPrefix("orbit.summary.") } == false
         }
         #expect(gone)
     }
