@@ -471,7 +471,7 @@ struct NotificationSchedulerTests {
             .filter { $0.kind == .dueToday }.map(\.stored)
         let center = FakeNotificationCenter()
         await center.seedDelivered(delivered)
-        // New due day is today and 08:00 has passed: the planner schedules nothing for it.
+        // New due day is yesterday (Dec 17), so its reminder moment has already passed: the planner schedules nothing for it.
         let scheduler = makeScheduler(center, InputBox([facts(id, due: dec18.adding(days: -1, calendar: cal))], both),
                                       now: at(2026, 12, 18, 9, 0))
 
