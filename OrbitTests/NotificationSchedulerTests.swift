@@ -446,6 +446,42 @@ struct NotificationSchedulerTests {
         #expect(await center.removedDeliveredIDs == [dueID(id, "tomorrow")])
     }
 
+    @Test func redatedDeliveredTodayReminderIsWithdrawnAndReAddedInOnePass() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueToday }.map(\.stored)
+        #expect(delivered.count == 1)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        let scheduler = makeScheduler(center, InputBox([facts(id, due: dec19)], both),
+                                      now: at(2026, 12, 18, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "today")])
+        #expect(await center.addedIDs.contains(dueID(id, "today")))
+        #expect(await center.addedWhileDeliveredIDs.isEmpty)
+        #expect(await center.delivered().isEmpty)
+        #expect(await center.pendingSorted().map(\.id).contains(dueID(id, "today")))
+    }
+
+    @Test func redatedDeliveredReminderWithPastNewMomentIsOnlyWithdrawn() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueToday }.map(\.stored)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        // New due day is today and 08:00 has passed: the planner schedules nothing for it.
+        let scheduler = makeScheduler(center, InputBox([facts(id, due: dec18.adding(days: -1, calendar: cal))], both),
+                                      now: at(2026, 12, 18, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "today")])
+        #expect(!(await center.addedIDs.contains(dueID(id, "today"))))
+        #expect(await center.delivered().isEmpty)
+    }
+
     @Test func overlappingRequestsEndOnNewestPlan() async {
         let now = at(2026, 12, 17, 10, 0)
         let id = UUID()

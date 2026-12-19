@@ -103,26 +103,13 @@ final class NotificationScheduler {
         if !passedRemovals.isEmpty { await center.removePending(ids: passedRemovals) }
         if !otherRemovals.isEmpty { await center.removePending(ids: otherRemovals) }
 
-        // Adds. Same id replaces, so a changed notice is never removed first.
-        let pendingFingerprints = Dictionary(pending.map { ($0.id, $0.fingerprint) },
-                                             uniquingKeysWith: { _, last in last })
-        // Never add an id that is delivered right now: the centre would drop the
-        // delivered one. The planner's `moment > now` filter does not cover a
-        // clock or time zone that went backwards, so check the centre afresh.
-        let deliveredIDs = Set((await center.delivered()).map(\.id))
-        for notice in plan where pendingFingerprints[notice.id] != notice.fingerprint {
-            if deliveredIDs.contains(notice.id) { continue }
-            do {
-                try await center.add(notice)
-            } catch {
-                Self.log.error("Could not add \(notice.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            }
-        }
-
         // Withdraw delivered notices that are no longer true. Delivered
         // summaries are judged apart: one stays until a newer one arrives, so
         // only the legacy one, a toggled-off one, one with a newer delivered
-        // summary or one more than a day old goes (none may come to replace it). Pending legacy summaries were removed above (never in the plan).
+        // summary or one more than a day old goes (none may come to replace it).
+        // Pending legacy summaries were removed above (never in the plan).
+        // This goes before the adds: a re-dated reminder keeps its id, so the
+        // old delivered one must be gone before the new one is added.
         let yesterday = DayStamp(now, calendar: calendar).adding(days: -1, calendar: calendar)
         let newestSummary = delivered.filter { $0.kind == .summary }.compactMap(\.fireDay).max()
         let staleDelivered = delivered.filter { notice in
@@ -133,13 +120,34 @@ final class NotificationScheduler {
             return !stillTrue(notice)
         }.map(\.id)
         if !staleDelivered.isEmpty { await center.removeDelivered(ids: staleDelivered) }
+        let staleIDs = Set(staleDelivered)
+
+        // Adds. Same id replaces, so a changed notice is never removed first.
+        let pendingFingerprints = Dictionary(pending.map { ($0.id, $0.fingerprint) },
+                                             uniquingKeysWith: { _, last in last })
+        // Never add an id that is delivered right now and still valid: the
+        // centre would drop the delivered one. The planner's `moment > now` filter does not cover a
+        // clock or time zone that went backwards, so check the centre afresh.
+        let deliveredIDs = Set((await center.delivered()).map(\.id))
+        var skippedIDs: Set<String> = []
+        for notice in plan where pendingFingerprints[notice.id] != notice.fingerprint {
+            if deliveredIDs.contains(notice.id), !staleIDs.contains(notice.id) {
+                skippedIDs.insert(notice.id)
+                continue
+            }
+            do {
+                try await center.add(notice)
+            } catch {
+                Self.log.error("Could not add \(notice.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
 
         // Confirm once. A mismatch is logged, never retried.
         let confirmed = Dictionary((await center.pending()).map { ($0.id, $0.fingerprint) },
                                    uniquingKeysWith: { _, last in last })
         let later = self.now()
         let missing = plan.filter {
-            !deliveredIDs.contains($0.id)
+            !skippedIDs.contains($0.id)
                 && confirmed[$0.id] != $0.fingerprint
                 && !NotificationPlanner.hasPassed($0.stored, now: later, calendar: calendar)
         }.map(\.id)
