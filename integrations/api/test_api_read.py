@@ -130,6 +130,23 @@ def test_get_code_without_export_gives_404():
     assert client.get("/issues/TST-1").status_code == 404
 
 
+def test_comments_in_the_export_are_not_exposed():
+    """Orbit's export carries `comments` (for an external script reading the file);
+    the HTTP API leaves them out of both GET endpoints."""
+    commented = dict(ISSUES[0])
+    commented["comments"] = [
+        {"id": "11111111-1111-1111-1111-111111111111", "text": "[client] hello", "created_at": "2026-11-06T09:00:00Z"}
+    ]
+    use_export([commented] + ISSUES[1:])
+    listed = client.get("/issues").json()
+    assert all("comments" not in issue for issue in listed)
+    assert len(listed) == len(ISSUES)
+    response = client.get(f"/issues/{commented['code']}")
+    assert response.status_code == 200
+    assert "comments" not in response.json()
+    assert response.json()["title"] == commented["title"]
+
+
 def test_pending_still_works():
     main.INBOX = env.new_dir()
     client.post("/issues", json={"title": "A", "project": "P", "workspace": "W"})
@@ -151,6 +168,7 @@ if __name__ == "__main__":
         test_get_unknown_code_gives_404()
         test_partial_codes_give_404()
         test_get_code_without_export_gives_404()
+        test_comments_in_the_export_are_not_exposed()
         test_pending_still_works()
         print("Orbit API read tests complete")
     print("test_api_read OK")

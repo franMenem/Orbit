@@ -36,6 +36,12 @@ from .models import IssueUpdate, NewIssue
 app = FastAPI()
 
 
+def _without_comments(issue):
+    """Orbit's export carries each issue's comments for an external script that
+    reads the file; the HTTP API does not expose them."""
+    return {key: value for key, value in issue.items() if key != "comments"}
+
+
 @app.post("/issues", status_code=status.HTTP_201_CREATED)
 async def create_issue(issue: NewIssue):
     """Create a new issue: leave the order in the inbox for Orbit to import.
@@ -52,7 +58,7 @@ async def get_issues():
 
     Answers 200 with a list; empty if the export does not exist yet.
     """
-    return get_all_issues(EXPORT)
+    return [_without_comments(issue) for issue in get_all_issues(EXPORT)]
 
 
 # This route has to be declared BEFORE "/issues/{code}": FastAPI tries routes
@@ -77,7 +83,7 @@ async def get_ticket(code):
     ticket = get_issue(EXPORT, code)
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    return ticket
+    return _without_comments(ticket)
 
 
 @app.patch("/issues/{code}", status_code=status.HTTP_202_ACCEPTED)

@@ -565,7 +565,8 @@ struct InboxImporterTests {
         #expect(first["created_at"] as? String == "2023-11-14T22:13:20Z")
         #expect(first["updated_at"] as? String == "2023-11-14T22:13:20Z")
         #expect(first["workspace"] as? String == "WS")
-        #expect(Set(first.keys) == ["code", "title", "project", "workspace", "details", "solution", "status", "priority", "due_date", "labels", "created_at", "updated_at"])
+        #expect(Set(first.keys) == ["code", "title", "project", "workspace", "details", "solution", "status", "priority", "due_date", "labels", "created_at", "updated_at", "comments"])
+        #expect((first["comments"] as? [Any])?.isEmpty == true)
         // absent due_date → explicit null
         #expect(rows[0]["due_date"] is NSNull)
         // no leftover temp files
