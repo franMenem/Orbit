@@ -16,6 +16,8 @@ actor FakeNotificationCenter: NotificationCenterClient {
 
     // Counters (every attempt is recorded, including dropped adds)
     private(set) var addedIDs: [String] = []
+    /// Adds whose id was already delivered: on the real centre these drop the delivered one.
+    private(set) var addedWhileDeliveredIDs: [String] = []
     private(set) var removedPendingIDs: [String] = []
     private(set) var removedDeliveredIDs: [String] = []
     private(set) var authorizationRequests = 0
@@ -62,6 +64,7 @@ actor FakeNotificationCenter: NotificationCenterClient {
 
     func add(_ notice: PlannedNotice) async throws {
         addedIDs.append(notice.id)
+        if deliveredByID[notice.id] != nil { addedWhileDeliveredIDs.append(notice.id) }
         if let addDelay { try? await Task.sleep(for: addDelay) }
         // A dropped add is accepted by the centre but never shows up as pending.
         guard !dropAddsFor.contains(notice.id) else { return }

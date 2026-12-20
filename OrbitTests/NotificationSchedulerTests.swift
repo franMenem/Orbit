@@ -27,6 +27,8 @@ struct NotificationSchedulerTests {
         IssueFacts(id: id, code: "ORB-1", title: title, status: status, dueDay: due)
     }
 
+    private func summaryID(_ day: DayStamp) -> String { NotificationPlanner.summaryID(for: day) }
+
     private func dueID(_ id: UUID, _ suffix: String) -> String {
         "orbit.due.\(id.uuidString).\(suffix)"
     }
@@ -82,7 +84,7 @@ struct NotificationSchedulerTests {
         let afterFirst = await center.addedIDs.count
         await scheduler.recalculateAndWait()
 
-        #expect(afterFirst == 3)
+        #expect(afterFirst == 9)   // 7 summaries + 2 reminders
         #expect(await center.addedIDs.count == afterFirst)
     }
 
@@ -175,17 +177,158 @@ struct NotificationSchedulerTests {
         #expect(await center.removedPendingIDs == [dueID(id, "today")])
     }
 
-    @Test func summaryRemovedWheneverNotInPlan() async {
+    @Test func summariesRemovedWheneverNotInPlan() async {
         let seeded = plan([facts()], now: at(2026, 12, 17, 7, 0)).map(\.stored)
-        #expect(seeded.map(\.id) == ["orbit.summary"])
+        #expect(seeded.count == 7)
         let center = FakeNotificationCenter()
         await center.seedPending(seeded)
         let scheduler = makeScheduler(center, InputBox([facts(UUID(), .done)], both),
+                                      now: at(2026, 12, 17, 7, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(Set(await center.removedPendingIDs) == Set(seeded.map(\.id)))
+        #expect(await center.pendingSorted().isEmpty)
+    }
+
+    @Test func countChangeReAddsOnlyFutureSummariesAndKeepsTodaysDelivered() async {
+        let now = at(2026, 12, 17, 10, 0)
+        let box = InputBox([facts(), facts(), facts()], both)
+        let center = FakeNotificationCenter()
+        // Today's summary (08:00) was delivered with count 3.
+        let deliveredToday = plan(box.issues, now: at(2026, 12, 17, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 }
+        #expect(deliveredToday.count == 1)
+        await center.seedDelivered(deliveredToday)
+        let scheduler = makeScheduler(center, box, now: now)
+        await scheduler.recalculateAndWait()
+        let before = await center.addedIDs.count
+
+        box.issues = [facts(), facts()]
+        await scheduler.recalculateAndWait()
+
+        let added = Array(await center.addedIDs.dropFirst(before))
+        #expect(added.count == 7)
+        #expect(!added.contains(summaryID(dec17)))
+        #expect(await center.addedWhileDeliveredIDs.isEmpty)
+        #expect(await center.removedDeliveredIDs.isEmpty)
+        #expect(await center.delivered().map(\.id) == [summaryID(dec17)])
+    }
+
+    @Test func clockGoingBackNeverReAddsADeliveredSummary() async {
+        let box = InputBox([facts(), facts()], both)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(plan(box.issues, now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 })
+        // The clock reads 06:00 on the 17th although the 17th's summary was delivered.
+        let scheduler = makeScheduler(center, box, now: at(2026, 12, 17, 6, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.addedWhileDeliveredIDs.isEmpty)
+        #expect(!(await center.addedIDs.contains(summaryID(dec17))))
+        #expect(await center.delivered().map(\.id) == [summaryID(dec17)])
+    }
+
+    @Test func clockGoingBackWithACountChangeKeepsTheDeliveredSummary() async {
+        let box = InputBox([facts(), facts()], both)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(plan(box.issues, now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 })
+        let scheduler = makeScheduler(center, box, now: at(2026, 12, 17, 6, 0))
+        await scheduler.recalculateAndWait()
+
+        box.issues = [facts()]
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.addedWhileDeliveredIDs.isEmpty)
+        #expect(await center.delivered().map(\.id) == [summaryID(dec17)])
+    }
+
+    @Test func skippedDeliveredIDIsNotTreatedAsADroppedAdd() async {
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(plan([facts()], now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 })
+        let scheduler = makeScheduler(center, InputBox([facts()], both),
+                                      now: at(2026, 12, 17, 6, 0))
+
+        await scheduler.recalculateAndWait()
+
+        // Skipped, not attempted: no add, no retry, and the other days are scheduled.
+        #expect(!(await center.addedIDs.contains(summaryID(dec17))))
+        #expect(await center.addedIDs.count == 6)
+        #expect(await center.pendingSorted().count == 6)
+    }
+
+    @Test func deliveredSummaryMoreThanADayOldIsWithdrawnWhenNoneReplacesIt() async {
+        let old = plan([facts()], now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 }
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(old)
+        // Count dropped to 0: the planner emits no summaries any more.
+        let scheduler = makeScheduler(center, InputBox([facts(UUID(), .done)], both),
+                                      now: at(2026, 12, 19, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [summaryID(dec17)])
+    }
+
+    @Test func newerDeliveredSummaryWithdrawsTheOlderOne() async {
+        let seeded = plan([facts()], now: at(2026, 12, 16, 7, 0)).map(\.stored)
+        let yesterday = seeded.filter { $0.fireDay == dec17 }
+        let today = seeded.filter { $0.fireDay == dec18 }
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(yesterday + today)
+        let scheduler = makeScheduler(center, InputBox([facts()], both),
+                                      now: at(2026, 12, 18, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [summaryID(dec17)])
+        #expect(await center.delivered().map(\.id) == [summaryID(dec18)])
+    }
+
+    @Test func lastDeliveredSummaryStaysUntilANewOneArrives() async {
+        let yesterday = plan([facts()], now: at(2026, 12, 16, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 }
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(yesterday)
+        let scheduler = makeScheduler(center, InputBox([facts()], both),
+                                      now: at(2026, 12, 18, 6, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs.isEmpty)
+    }
+
+    @Test func legacySummaryPendingAndDeliveredAreRemoved() async {
+        let legacy = StoredNotice(id: NotificationPlanner.legacySummaryID, kind: .summary,
+                                  issueID: nil, dueDay: nil, count: 3, fireDay: nil, fingerprint: "old")
+        let center = FakeNotificationCenter()
+        await center.seedPending([legacy])
+        await center.seedDelivered([legacy])
+        let scheduler = makeScheduler(center, InputBox([facts()], both),
                                       now: at(2026, 12, 17, 10, 0))
 
         await scheduler.recalculateAndWait()
 
         #expect(await center.removedPendingIDs == ["orbit.summary"])
+        #expect(await center.removedDeliveredIDs == ["orbit.summary"])
+        #expect(!(await center.pendingSorted().contains { $0.id == "orbit.summary" }))
+    }
+
+    @Test func pendingSummaryOfAPastDayIsRemoved() async {
+        let old = plan([facts()], now: at(2026, 12, 15, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 }
+        let center = FakeNotificationCenter()
+        await center.seedPending(old)
+        let scheduler = makeScheduler(center, InputBox([facts()], both),
+                                      now: at(2026, 12, 18, 10, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedPendingIDs == [summaryID(dec17)])
     }
 
     @Test func toggleOffRemovesPendingAndDelivered() async {
@@ -205,7 +348,7 @@ struct NotificationSchedulerTests {
         let expected = Set([dueID(id, "tomorrow"), dueID(id, "today")])
         #expect(Set(await center.removedPendingIDs) == expected)
         #expect(Set(await center.removedDeliveredIDs) == expected)
-        #expect(await center.pendingSorted().map(\.id) == ["orbit.summary"])
+        #expect(await center.pendingSorted().map(\.id) == (18...24).map { "orbit.summary.2026-12-\($0)" })
     }
 
     @Test func unauthorizedAddsNothingButStillRemoves() async {
@@ -243,9 +386,10 @@ struct NotificationSchedulerTests {
         #expect(await center.removedDeliveredIDs == [dueID(id, "tomorrow")])
     }
 
-    @Test func staleDeliveredSummaryIsWithdrawn() async {
+    @Test func deliveredSummaryWithDifferentCountIsKept() async {
         let three = [facts(), facts(), facts()]
         let delivered = plan(three, now: at(2026, 12, 17, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 }
         #expect(delivered.first?.count == 3)
         let center = FakeNotificationCenter()
         await center.seedDelivered(delivered)
@@ -254,7 +398,88 @@ struct NotificationSchedulerTests {
 
         await scheduler.recalculateAndWait()
 
-        #expect(await center.removedDeliveredIDs == ["orbit.summary"])
+        #expect(await center.removedDeliveredIDs.isEmpty)
+    }
+
+    @Test func deliveredSummaryIsWithdrawnWhenToggledOff() async {
+        let delivered = plan([facts(), facts()], now: at(2026, 12, 17, 7, 0)).map(\.stored)
+            .filter { $0.fireDay == dec17 }
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        await center.seedPending(plan([facts(), facts()], now: at(2026, 12, 17, 7, 0)).map(\.stored))
+        let off = NotificationToggles(summary: false, due: true)
+        let scheduler = makeScheduler(center, InputBox([facts()], off),
+                                      now: at(2026, 12, 17, 10, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [summaryID(dec17)])
+        #expect(await center.pendingSorted().filter { $0.kind == .summary }.isEmpty)
+    }
+
+    @Test func deliveredReminderForClosedTicketIsWithdrawn() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueTomorrow }.map(\.stored)
+        #expect(delivered.count == 1)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        let scheduler = makeScheduler(center, InputBox([facts(id, .done, due: dec18)], both),
+                                      now: at(2026, 12, 17, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "tomorrow")])
+    }
+
+    @Test func deliveredReminderWithChangedDueDateIsWithdrawn() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueTomorrow }.map(\.stored)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        let scheduler = makeScheduler(center, InputBox([facts(id, due: dec19)], both),
+                                      now: at(2026, 12, 17, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "tomorrow")])
+    }
+
+    @Test func redatedDeliveredTodayReminderIsWithdrawnAndReAddedInOnePass() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueToday }.map(\.stored)
+        #expect(delivered.count == 1)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        let scheduler = makeScheduler(center, InputBox([facts(id, due: dec19)], both),
+                                      now: at(2026, 12, 18, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "today")])
+        #expect(await center.addedIDs.contains(dueID(id, "today")))
+        #expect(await center.addedWhileDeliveredIDs.isEmpty)
+        #expect(await center.delivered().isEmpty)
+        #expect(await center.pendingSorted().map(\.id).contains(dueID(id, "today")))
+    }
+
+    @Test func redatedDeliveredReminderWithPastNewMomentIsOnlyWithdrawn() async {
+        let id = UUID()
+        let delivered = plan([facts(id, due: dec18)], now: at(2026, 12, 16, 10, 0))
+            .filter { $0.kind == .dueToday }.map(\.stored)
+        let center = FakeNotificationCenter()
+        await center.seedDelivered(delivered)
+        // New due day is yesterday (Dec 17), so its reminder moment has already passed: the planner schedules nothing for it.
+        let scheduler = makeScheduler(center, InputBox([facts(id, due: dec18.adding(days: -1, calendar: cal))], both),
+                                      now: at(2026, 12, 18, 9, 0))
+
+        await scheduler.recalculateAndWait()
+
+        #expect(await center.removedDeliveredIDs == [dueID(id, "today")])
+        #expect(!(await center.addedIDs.contains(dueID(id, "today"))))
+        #expect(await center.delivered().isEmpty)
     }
 
     @Test func overlappingRequestsEndOnNewestPlan() async {
@@ -278,15 +503,17 @@ struct NotificationSchedulerTests {
     @Test func droppedAddDoesNotBlockNextRun() async {
         let now = at(2026, 12, 17, 10, 0)
         let center = FakeNotificationCenter()
-        await center.setDropAdds(for: ["orbit.summary"])
+        await center.setDropAdds(for: [summaryID(dec18)])
         let scheduler = makeScheduler(center, InputBox([facts()], both), now: now)
 
         await scheduler.recalculateAndWait()
-        #expect(await center.addedIDs == ["orbit.summary"])
-        #expect(await center.pendingSorted().isEmpty)
+        #expect(await center.addedIDs.count == 7)
+        #expect(await center.pendingSorted().count == 6)
 
         await scheduler.recalculateAndWait()
-        #expect(await center.addedIDs == ["orbit.summary", "orbit.summary"])
+        // Only the dropped one is retried.
+        #expect(await center.addedIDs.suffix(1) == [summaryID(dec18)])
+        #expect(await center.addedIDs.count == 8)
     }
 
     @Test func calendarIsReadAfreshOnEveryPass() async {
