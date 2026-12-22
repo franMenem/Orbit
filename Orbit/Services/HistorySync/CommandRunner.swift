@@ -25,6 +25,11 @@ nonisolated enum CommandError: Error, Equatable {
 
 nonisolated protocol CommandRunning: Sendable {
     /// Throws `CommandError`, or `CancellationError` if the calling task is cancelled.
+    ///
+    /// After `CommandError.timedOut` or `CancellationError` the child, or its
+    /// descendants, may still be running: only SIGTERM is sent to the direct child,
+    /// and the call returns without waiting for it to exit. Callers must not assume
+    /// the command had no effect.
     func run(_ request: CommandRequest) async throws -> CommandResult
 }
 
@@ -94,8 +99,7 @@ private nonisolated final class CommandExecution: @unchecked Sendable {
             let status = process.terminationStatus
             let code = process.terminationReason == .uncaughtSignal ? 128 + status : status
             self?.queue.async {
-                self?.exitCode = code
-                self?.finishIfComplete()
+                self?.childExited(with: code)
             }
         }
 
@@ -112,11 +116,31 @@ private nonisolated final class CommandExecution: @unchecked Sendable {
             drain(errPipe.fileHandleForReading, into: \.stderr),
         ]
 
+        startTimer(after: request.timeout) {
+            // A child that has already exited did not time out, even if the
+            // news of its exit is still on the way.
+            guard self.process.isRunning else { return }
+            self.stop(throwing: CommandError.timedOut)
+        }
+    }
+
+    /// Replaces the pending timer, if any.
+    private func startTimer(after delay: Duration, handler: @escaping () -> Void) {
+        timer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + request.timeout / .seconds(1))
-        timer.setEventHandler { self.stop(throwing: CommandError.timedOut) }
+        timer.schedule(deadline: .now() + delay / .seconds(1))
+        timer.setEventHandler(handler: handler)
         timer.activate()
         self.timer = timer
+    }
+
+    /// The timeout no longer applies. End of file normally follows at once, but a
+    /// grandchild can hold a pipe open: wait a little, then keep what was read.
+    private func childExited(with code: Int32) {
+        guard continuation != nil else { return }
+        exitCode = code
+        startTimer(after: .seconds(2)) { self.deliver(exitCode: code) }
+        finishIfComplete()
     }
 
     /// Appends what arrives on `handle` until end of file. One read per event, so
@@ -135,6 +159,8 @@ private nonisolated final class CommandExecution: @unchecked Sendable {
             if count > 0 {
                 self[keyPath: output].append(contentsOf: buffer[..<count])
             } else if count == 0 || errno != EINTR {
+                // A failed read is deliberately treated as end of file: the call
+                // still reports the exit code, with whatever was read until then.
                 source.cancel()
                 self.openPipes.removeAll { $0 === source }
                 self.finishIfComplete()
@@ -148,6 +174,10 @@ private nonisolated final class CommandExecution: @unchecked Sendable {
 
     private func finishIfComplete() {
         guard openPipes.isEmpty, let exitCode else { return }
+        deliver(exitCode: exitCode)
+    }
+
+    private func deliver(exitCode: Int32) {
         finish(.success(CommandResult(exitCode: exitCode, stdout: stdout, stderr: stderr)))
     }
 
