@@ -68,6 +68,12 @@ enum HistorySyncSheetText {
             + "· Sin cambios \(counts.unchanged)"
     }
 
+    /// The same totals once the upload is done.
+    static func uploadedCounts(_ counts: HistorySyncPreview.Counts) -> String {
+        "Agregadas \(counts.insert) · Cambiadas \(counts.update) · Borradas \(counts.delete) "
+            + "· Sin cambios \(counts.unchanged)"
+    }
+
     static func sensitiveStatus(allowed: Bool) -> String {
         allowed ? "copiada" : "afuera"
     }

@@ -32,6 +32,15 @@ struct HistorySyncSheetTextTests {
         #expect(HistorySyncSheetText.counts(counts) == "Se agregan 1 · Cambian 2 · Se borran 3 · Sin cambios 4")
     }
 
+    @Test func uploadedCountsLineIsInThePastTense() {
+        let counts = HistorySyncPreview.Counts(insert: 1, update: 2, delete: 3, unchanged: 4)
+
+        #expect(HistorySyncSheetText.uploadedCounts(counts) ==
+            "Agregadas 1 · Cambiadas 2 · Borradas 3 · Sin cambios 4")
+        // The preview is shown before anything is uploaded, so it stays in the present.
+        #expect(HistorySyncSheetText.counts(counts) == "Se agregan 1 · Cambian 2 · Se borran 3 · Sin cambios 4")
+    }
+
     @Test func emptyGroupsAreNotShown() throws {
         let workspaces = try workspaces()
 

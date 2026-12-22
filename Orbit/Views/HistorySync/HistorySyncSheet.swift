@@ -117,7 +117,7 @@ struct HistorySyncSheet: View {
             Text(HistorySyncSheetText.uploadedTitle(host: run.preview.host))
                 .font(Nocturne.Font_.rowTitle)
                 .foregroundStyle(Nocturne.text)
-            Text(HistorySyncSheetText.counts(run.preview.totals))
+            Text(HistorySyncSheetText.uploadedCounts(run.preview.totals))
                 .font(Nocturne.Font_.control)
                 .foregroundStyle(Nocturne.textMuted)
             if !blocked.isEmpty {
