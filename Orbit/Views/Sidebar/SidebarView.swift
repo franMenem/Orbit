@@ -99,7 +99,12 @@ struct SidebarView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
 
+            #if os(macOS)
+            SidebarFooter(status: cloudStatus.status,
+                          onHistorySync: { appActions.showHistorySync = true })
+            #else
             SidebarFooter(status: cloudStatus.status)
+            #endif
         }
         .background(Nocturne.bgDeep)
         .overlay(alignment: .trailing) {
@@ -614,6 +619,9 @@ private struct WorkspaceColorSwatch: View {
 
 private struct SidebarFooter: View {
     let status: iCloudStatus.Status
+    #if os(macOS)
+    let onHistorySync: () -> Void
+    #endif
 
     private static var topBorder: Color { Nocturne.sidebarRule }
 
@@ -637,6 +645,18 @@ private struct SidebarFooter: View {
         HStack(spacing: 6) {
             Image(systemName: icon).font(.system(size: 11))
             Text(label).font(Nocturne.Font_.meta).lineLimit(1)
+            #if os(macOS)
+            Spacer(minLength: 4)
+            Button(action: onHistorySync) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11))
+                    .frame(width: 20, height: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Sincronizar historial…")
+            .accessibilityLabel("Sincronizar historial…")
+            #endif
         }
         .foregroundStyle(Nocturne.Neutral.n700)
         .padding(.horizontal, 10)

@@ -163,6 +163,11 @@ struct RootSplitView: View {
             // Nocturne sheet spec) — no outer frame override here.
             CommandPaletteView()
         }
+        #if os(macOS)
+        .sheet(isPresented: $actions.showHistorySync) {
+            HistorySyncSheet(model: .shared)
+        }
+        #endif
     }
 }
 

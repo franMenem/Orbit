@@ -20,6 +20,10 @@ final class AppActions {
     var focusSearchSignal = false
     /// ⌘K — show the command palette overlay.
     var showCommandPalette = false
+    #if os(macOS)
+    /// Menu, palette and sidebar footer — show the "Sincronizar historial" sheet.
+    var showHistorySync = false
+    #endif
     /// ⌘1/⌘2 — switch content view mode. Consumed+cleared by ContentPaneView.
     var pendingMode: ContentViewMode? = nil
     /// ⌃⌘S — show/hide the sidebar. Consumed+cleared by RootSplitView.

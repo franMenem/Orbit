@@ -30,6 +30,8 @@ final class OrbitAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // A history upload writes to a database: quitting would cut it off halfway.
+        if HistorySyncModel.blocksTermination { return .terminateCancel }
         let coordinator = NotificationCoordinator.shared
         guard coordinator.isActive else { return .terminateNow }
         Task { @MainActor in
