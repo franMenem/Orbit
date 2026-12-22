@@ -253,6 +253,164 @@ def test_post_is_unchanged():
     assert read_command(data) == data
 
 
+# ------------------------------------------------------------------ comments
+
+
+def test_post_comment_writes_an_add_comment_command():
+    prepare()
+    response = client.post("/issues/tst-1/comments", json={"text": "  [client] Done.\nLive now.  "})
+    assert response.status_code == 202
+    order = response.json()
+    assert order == {
+        "id": order["id"],
+        "action": "add_comment",
+        "code": "TST-1",
+        "workspace": "Kleva",
+        "project": "Alpha",
+        "text": "[client] Done.\nLive now.",
+    }
+    assert files_in_inbox() == [f"{order['id']}.json"]
+    assert read_command(order) == order
+
+
+def test_post_comment_unknown_code_gives_404():
+    prepare()
+    for bad in ("TST-99", "TST-", "ST-1"):
+        response = client.post(f"/issues/{bad}/comments", json={"text": "hello"})
+        assert response.status_code == 404
+        assert response.json()["detail"] == "That ticket does not exist"
+    assert files_in_inbox() == []
+
+
+def test_post_blank_comment_gives_422():
+    prepare()
+    for body in ({}, {"text": ""}, {"text": " \n\t "}, {"text": None}, {"text": 3}):
+        response = client.post("/issues/TST-1/comments", json=body)
+        assert response.status_code == 422, body
+    assert files_in_inbox() == []
+
+
+def use_repeated_codes():
+    prepare()
+    main.EXPORT = env.new_dir() / "issues.json"
+    main.EXPORT.write_text(
+        json.dumps(testkit.fixture_issues_with_repeated_codes()), encoding="utf-8"
+    )
+
+
+def test_post_comment_ambiguous_code_gives_409_and_writes_nothing():
+    use_repeated_codes()
+    for body in ({}, {"workspace": " ", "project": ""}, {"workspace": None}):
+        response = client.post("/issues/tst-1/comments", json={"text": "x", **body})
+        assert response.status_code == 409, body
+        assert response.json()["detail"]["options"] == [
+            {"workspace": "Kleva", "project": "Alpha"},
+            {"workspace": "personal", "project": "Roadmap"},
+        ]
+    for body in ({}, {"workspace": "personal", "project": "alpha"}):
+        response = client.post("/issues/TST-2/comments", json={"text": "x", **body})
+        assert response.status_code == 409, body
+        detail = response.json()["detail"]
+        assert detail["options"] == []
+        assert "inside the same project" in detail["message"]
+    assert files_in_inbox() == []
+
+
+def test_post_qualified_comment():
+    use_repeated_codes()
+    response = client.post(
+        "/issues/tst-1/comments", json={"text": "x", "workspace": " Personal "}
+    )
+    assert response.status_code == 202
+    order = response.json()
+    assert (order["code"], order["workspace"], order["project"]) == (
+        "TST-1",
+        "personal",
+        "Roadmap",
+    )
+    assert read_command(order) == order
+    response = client.post(
+        "/issues/TST-1/comments", json={"text": "x", "workspace": "Solo"}
+    )
+    assert response.status_code == 404
+    assert len(files_in_inbox()) == 1
+
+
+def use_one_issue():
+    """An export with one issue with invented names, and an empty inbox."""
+    prepare()
+    main.EXPORT = env.new_dir() / "issues.json"
+    row = {**testkit.fixture_issues()[0], "code": "ACM-1", "workspace": "Acme Labs", "project": "Portal"}
+    main.EXPORT.write_text(json.dumps([row]), encoding="utf-8")
+
+
+def post_comment(text="x"):
+    return client.post("/issues/acm-1/comments", json={"text": text})
+
+
+def test_post_comment_with_a_pending_delete_gives_409():
+    use_one_issue()
+    pending = main.INBOX / "pending.json"
+    pending.write_text(json.dumps({"action": "delete", "code": " acm-1 "}), encoding="utf-8")
+    response = post_comment()
+    assert response.status_code == 409
+    message = response.json()["detail"]["message"]
+    assert "pending deletion" in message and "ACM-1" in message and "Try again" in message
+    assert response.json()["detail"]["options"] == []
+    assert files_in_inbox() == ["pending.json"]
+
+
+def test_post_comment_ignores_other_orders_and_unreadable_files():
+    use_one_issue()
+    others = {
+        "other.json": json.dumps({"action": "delete", "code": "ACM-10"}),
+        "update.json": json.dumps({"action": "update", "code": "ACM-1"}),
+        "new.json": json.dumps({"title": "A new issue"}),
+        "list.json": "[1]",
+        "number.json": json.dumps({"action": "delete", "code": 3}),
+        "half.json": '{"action": "del',
+    }
+    for name, content in others.items():
+        (main.INBOX / name).write_text(content, encoding="utf-8")
+    (main.INBOX / "binary.json").write_bytes(b"\xff\xfe\x00")
+    (main.INBOX / "folder.json").mkdir()  # cannot be read: IsADirectoryError
+    assert post_comment().status_code == 202
+
+
+def test_post_comment_survives_a_file_that_disappears():
+    use_one_issue()
+    (main.INBOX / "gone.json").write_text("{}", encoding="utf-8")
+    read_text = Path.read_text
+
+    def vanishing(path, *args, **kwargs):
+        if path.name == "gone.json":
+            raise FileNotFoundError(path)
+        return read_text(path, *args, **kwargs)
+
+    Path.read_text = vanishing
+    try:
+        assert post_comment().status_code == 202
+    finally:
+        Path.read_text = read_text
+
+
+def test_post_invisible_or_null_comment_gives_422():
+    use_one_issue()
+    for text in ("\u200b", " \u200b\n\u200b ", "a\x00b", "\x00"):
+        assert post_comment(text).status_code == 422, repr(text)
+    assert files_in_inbox() == []
+    # The rest of the text is not touched.
+    assert post_comment(" a\u200bb\u200b ").json()["text"] == "a\u200bb\u200b"
+
+
+def test_client_note_words_are_documented():
+    readme = (Path(__file__).parent / "README.md").read_text(encoding="utf-8")
+    for text in (main.create_comment.__doc__, readme):
+        text = " ".join(text.split())
+        for word in testkit.CLIENT_NOTE_FORBIDDEN:
+            assert word in text, f"{word!r} is missing"
+
+
 if __name__ == "__main__":
     with env:
         point_at_temp_dirs()
@@ -275,5 +433,15 @@ if __name__ == "__main__":
         test_delete_unknown_code_gives_404_and_writes_nothing()
         test_delete_partial_code_gives_404_and_writes_nothing()
         test_post_is_unchanged()
+        test_post_comment_writes_an_add_comment_command()
+        test_post_comment_unknown_code_gives_404()
+        test_post_blank_comment_gives_422()
+        test_post_comment_ambiguous_code_gives_409_and_writes_nothing()
+        test_post_qualified_comment()
+        test_post_comment_with_a_pending_delete_gives_409()
+        test_post_comment_ignores_other_orders_and_unreadable_files()
+        test_post_comment_survives_a_file_that_disappears()
+        test_post_invisible_or_null_comment_gives_422()
+        test_client_note_words_are_documented()
         print("Orbit API update/delete tests complete")
     print("test_api_update_delete OK")

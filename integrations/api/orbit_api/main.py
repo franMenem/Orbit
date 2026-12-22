@@ -10,8 +10,9 @@ How it connects with Orbit (details in inbox.py):
                                   ▲
                                   └──────── Export/issues.json ◄─ Orbit
 
-  - To create, update or delete, the API leaves an order in the inbox
-    (INBOX). Orbit applies it later, which is why PATCH and DELETE answer 202.
+  - To create, update, delete or comment, the API leaves an order in the
+    inbox (INBOX). Orbit applies it later, which is why PATCH, DELETE and the
+    comment POST answer 202.
   - To read issues, the API reads the snapshot Orbit writes (EXPORT).
 
 The endpoints read INBOX and EXPORT from this module and pass them to the
@@ -24,22 +25,33 @@ from fastapi import FastAPI, HTTPException, status
 from .inbox import (
     EXPORT,
     INBOX,
+    AmbiguousCode,
+    PendingDelete,
+    add_comment,
+    find_issue,
     delete_issue,
     get_all_issues,
-    get_issue,
     get_pending_orders,
     save_new_issue,
     update_issue,
 )
-from .models import IssueUpdate, NewIssue
+from .models import IssueUpdate, NewComment, NewIssue
 
 app = FastAPI()
 
 
-def _without_comments(issue):
-    """Orbit's export carries each issue's comments for an external script that
-    reads the file; the HTTP API does not expose them."""
-    return {key: value for key, value in issue.items() if key != "comments"}
+def _with_comments(issue):
+    """An export written by an older Orbit has no `comments` key: the HTTP API
+    always answers with the list, empty in that case."""
+    return {**issue, "comments": issue.get("comments", [])}
+
+
+def _conflict(error):
+    """409 for a code that matches several issues, with the possible choices."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"message": str(error), "options": error.options},
+    )
 
 
 @app.post("/issues", status_code=status.HTTP_201_CREATED)
@@ -58,7 +70,7 @@ async def get_issues():
 
     Answers 200 with a list; empty if the export does not exist yet.
     """
-    return [_without_comments(issue) for issue in get_all_issues(EXPORT)]
+    return [_with_comments(issue) for issue in get_all_issues(EXPORT)]
 
 
 # This route has to be declared BEFORE "/issues/{code}": FastAPI tries routes
@@ -75,15 +87,20 @@ async def read_issue():
 
 
 @app.get("/issues/{code}")
-async def get_ticket(code):
+async def get_ticket(code, workspace: str | None = None, project: str | None = None):
     """Return one issue by its code (e.g. "ORB-1"; case-insensitive).
 
-    Answers 200 with the issue, or 404 if it is not in Orbit's export.
+    Codes can repeat across projects: ?workspace= and ?project= say which one.
+    Answers 200 with the issue, 404 if it is not in Orbit's export, or 409 if
+    more than one issue matches, with the possible workspace / project pairs.
     """
-    ticket = get_issue(EXPORT, code)
+    try:
+        ticket = find_issue(EXPORT, code, workspace, project)
+    except AmbiguousCode as error:
+        raise _conflict(error)
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    return _without_comments(ticket)
+    return _with_comments(ticket)
 
 
 @app.patch("/issues/{code}", status_code=status.HTTP_202_ACCEPTED)
@@ -119,3 +136,46 @@ async def delete_ticket(code):
     if deleted is None:
         raise HTTPException(status_code=404, detail="That ticket does not exist")
     return deleted
+
+
+@app.post("/issues/{code}/comments", status_code=status.HTTP_202_ACCEPTED)
+async def create_comment(code: str, comment: NewComment):
+    """Ask Orbit to add a comment to an issue.
+
+    Body: {"text": "...", "workspace": null, "project": null}. The last two are
+    only needed when several issues share the code.
+    Answers 202 (Accepted: Orbit adds it later) with the order written, 404 if
+    no issue matches, 409 if more than one does (with the possible workspace /
+    project pairs) or a deletion of that code is still pending (try again once
+    Orbit has applied it), or 422 if the text is empty, blank or has a null
+    character.
+
+    Adding is asynchronous: do not send it again because a GET does not show
+    the comment yet, that would add it twice. Right after moving the issue or
+    renaming its project, wait until a GET shows the change.
+
+    Client notes: a comment starting with `[client]` is text meant for the
+    client; without the mark it is internal. Write it in English, 2 to 4
+    sentences: what happened and the real current state. No promises of work
+    that has not started, no technical IDs, internal data or names of other
+    clients. No email addresses and none of these words, singular or plural:
+    password / passwd / pwd, passcode, passphrase, token, secret, bearer,
+    credential, API key or private key. A safety filter would hide the whole
+    issue from the client sync. The most recent `[client]` comment counts.
+    Comments cannot be edited or deleted here: to correct a note add a newer
+    one, to withdraw it add `[client]` with no text.
+    """
+    try:
+        order = add_comment(
+            code, comment.text, EXPORT, INBOX, comment.workspace, comment.project
+        )
+    except AmbiguousCode as error:
+        raise _conflict(error)
+    except PendingDelete as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(error), "options": []},
+        )
+    if order is None:
+        raise HTTPException(status_code=404, detail="That ticket does not exist")
+    return order

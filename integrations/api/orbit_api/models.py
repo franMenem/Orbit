@@ -34,6 +34,17 @@ class IssuePriority(int, Enum):
     urgent = 4
 
 
+def strip_comment(value):
+    """Strip a comment's text; reject null characters and blank text."""
+    value = value.strip()
+    if "\x00" in value:
+        raise ValueError("text cannot contain null characters")
+    # Orbit (Swift) also trims U+200B (zero width space), Python does not.
+    if not value.replace("\u200b", "").strip():
+        raise ValueError("text cannot be empty or only whitespace")
+    return value
+
+
 def strip_title(value):
     """Strip a title and reject it if nothing is left ("   " is not a title)."""
     if value is None:
@@ -66,12 +77,36 @@ class NewIssue(BaseModel):
     title_not_blank = field_validator("title")(strip_title)
 
 
+class Comment(BaseModel):
+    """One comment of an issue, as exported by Orbit."""
+
+    id: str
+    text: str
+    created_at: datetime
+
+
+class NewComment(BaseModel):
+    """Data to add a comment to an issue.
+
+    `workspace` and `project` are only needed to tell apart issues that share
+    a code.
+    """
+
+    text: str
+    workspace: str | None = None
+    project: str | None = None
+
+    text_not_blank = field_validator("text")(strip_comment)
+
+
 class Issue(NewIssue):
     """Data returned when reading issues (as exported by Orbit)."""
 
     code: str
     created_at: datetime
     updated_at: datetime
+    # Oldest first. Empty if the export predates comments.
+    comments: list[Comment] = []
 
 
 class IssueUpdate(BaseModel):

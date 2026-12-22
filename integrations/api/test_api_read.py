@@ -44,6 +44,8 @@ client = TestClient(main.app)
 # before TST-1, all statuses/priorities, >10 projects.
 ISSUES = testkit.fixture_issues()
 BY_CODE = {issue["code"]: issue for issue in ISSUES}
+# The fixture is like an export from before comments: the API adds an empty list.
+EXPECTED = [{**issue, "comments": []} for issue in ISSUES]
 
 
 def use_export(issues):
@@ -69,12 +71,12 @@ def test_get_without_export_returns_empty_list():
 
 def test_get_returns_what_orbit_exported():
     use_export(ISSUES)
-    assert client.get("/issues").json() == ISSUES
+    assert client.get("/issues").json() == EXPECTED
 
 
 def test_fixture_export_is_the_default_one():
     main.EXPORT = env.export
-    assert client.get("/issues").json() == ISSUES
+    assert client.get("/issues").json() == EXPECTED
 
 
 def test_issues_expose_their_workspace():
@@ -94,7 +96,9 @@ def test_get_by_code():
     for code, issue in BY_CODE.items():
         response = client.get(f"/issues/{code}")
         assert response.status_code == 200
-        assert response.json() == issue, f"{code} came back as another issue"
+        assert response.json() == {**issue, "comments": []}, (
+            f"{code} came back as another issue"
+        )
 
 
 def test_prefix_code_returns_the_exact_issue():
@@ -130,21 +134,42 @@ def test_get_code_without_export_gives_404():
     assert client.get("/issues/TST-1").status_code == 404
 
 
-def test_comments_in_the_export_are_not_exposed():
-    """Orbit's export carries `comments` (for an external script reading the file);
-    the HTTP API leaves them out of both GET endpoints."""
+def test_comments_in_the_export_are_exposed():
+    """Both GET endpoints carry `comments` as Orbit exported them, and an empty
+    list for a row without the key (an export from before comments)."""
     commented = dict(ISSUES[0])
     commented["comments"] = [
-        {"id": "11111111-1111-1111-1111-111111111111", "text": "[client] hello", "created_at": "2026-11-06T09:00:00Z"}
+        {"id": "11111111-1111-1111-1111-111111111111", "text": "[client] hello", "created_at": "2026-11-06T09:00:00Z"},
+        {"id": "22222222-2222-2222-2222-222222222222", "text": "internal note", "created_at": "2026-11-07T09:00:00Z"},
     ]
     use_export([commented] + ISSUES[1:])
     listed = client.get("/issues").json()
-    assert all("comments" not in issue for issue in listed)
-    assert len(listed) == len(ISSUES)
+    assert listed == [commented] + EXPECTED[1:]
     response = client.get(f"/issues/{commented['code']}")
     assert response.status_code == 200
-    assert "comments" not in response.json()
-    assert response.json()["title"] == commented["title"]
+    assert response.json() == commented
+    assert client.get(f"/issues/{ISSUES[1]['code']}").json()["comments"] == []
+
+
+def test_repeated_code_gives_409_until_qualified():
+    use_export(testkit.fixture_issues_with_repeated_codes())
+    response = client.get("/issues/tst-1")
+    assert response.status_code == 409
+    assert response.json()["detail"]["options"] == [
+        {"workspace": "Kleva", "project": "Alpha"},
+        {"workspace": "personal", "project": "Roadmap"},
+    ]
+    response = client.get("/issues/tst-1", params={"workspace": "PERSONAL "})
+    assert response.status_code == 200
+    assert (response.json()["title"], response.json()["comments"]) == ("Twin", [])
+    response = client.get("/issues/TST-1?project=alpha")
+    assert response.json()["workspace"] == "Kleva"
+    response = client.get("/issues/TST-1?workspace=&project=")
+    assert response.status_code == 409
+    assert client.get("/issues/TST-1?workspace=Solo").status_code == 404
+    response = client.get("/issues/TST-2?workspace=personal&project=alpha")
+    assert response.status_code == 409
+    assert response.json()["detail"]["options"] == []
 
 
 def test_pending_still_works():
@@ -168,7 +193,8 @@ if __name__ == "__main__":
         test_get_unknown_code_gives_404()
         test_partial_codes_give_404()
         test_get_code_without_export_gives_404()
-        test_comments_in_the_export_are_not_exposed()
+        test_comments_in_the_export_are_exposed()
+        test_repeated_code_gives_409_until_qualified()
         test_pending_still_works()
         print("Orbit API read tests complete")
     print("test_api_read OK")

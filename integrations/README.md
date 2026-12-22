@@ -7,7 +7,7 @@ This folder is a [uv workspace](https://docs.astral.sh/uv/concepts/projects/work
 | Member | What it is |
 | --- | --- |
 | [`api/`](api/) | `orbit_api`, an installable package: the file-based bridge to Orbit (`inbox.py`), the Pydantic models, a FastAPI app and a CLI. |
-| [`mcp/`](mcp/) | An [MCP](https://modelcontextprotocol.io) server with 13 tools: issues (`list_issues`, `get_issue`, `create_issue`, `update_issue`, `delete_issue`), projects (`list_projects`, `create_project`, `update_project`, `delete_project`) and workspaces (`list_workspaces`, `create_workspace`, `update_workspace`, `delete_workspace`). It imports `orbit_api`. |
+| [`mcp/`](mcp/) | An [MCP](https://modelcontextprotocol.io) server with 14 tools: issues (`list_issues`, `get_issue`, `create_issue`, `update_issue`, `delete_issue`, `add_comment`), projects (`list_projects`, `create_project`, `update_project`, `delete_project`) and workspaces (`list_workspaces`, `create_workspace`, `update_workspace`, `delete_workspace`). It imports `orbit_api`. |
 
 ## How it talks to Orbit
 
@@ -24,8 +24,8 @@ Python cannot touch Orbit's database, so both sides exchange files under `~/Libr
                                                        written ~1 s after any change
 ```
 
-- To create, update or delete an issue, Python writes one JSON file per order into `Inbox/`. The write is atomic (`.tmp` file, then rename) so Orbit never sees a half-written file.
-- An order is either a new issue, or an object with an `"action"` (`update`, `delete`, `create_project`, `update_project`, `delete_project`, `create_workspace`, `update_workspace`, `delete_workspace`) plus what it applies to (the issue `code`, or the project / workspace names).
+- To create, update, delete or comment on an issue, Python writes one JSON file per order into `Inbox/`. The write is atomic (`.tmp` file, then rename) so Orbit never sees a half-written file.
+- An order is either a new issue, or an object with an `"action"` (`update`, `delete`, `add_comment`, `create_project`, `update_project`, `delete_project`, `create_workspace`, `update_workspace`, `delete_workspace`) plus what it applies to (the issue `code`, or the project / workspace names). A comment also carries the issue's workspace and project, because codes can repeat across projects.
 - Every issue belongs to a project, and every project to a workspace, so creating an issue requires a `workspace` (API body field, CLI `--workspace`). Project names are unique per workspace (case-insensitive); the same name can exist in two workspaces. A project that does not exist is no longer created automatically: create it first.
 - Reads come from `Export/issues.json` (all issues) and `Export/structure.json` (workspaces and their projects), which only Orbit writes. The MCP tools use `structure.json` to validate workspace and project names before leaving an order.
 - Because Orbit applies orders after the fact, writes are asynchronous: a new issue gets its `code` (e.g. `ORB-31`) only when Orbit imports it.

@@ -1,6 +1,6 @@
 # Orbit MCP server
 
-An [MCP](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, ...) list, read, create, update and delete [Orbit](../../Orbit) issues, projects and workspaces. It is built with the MCP Python SDK (`from mcp.server import MCPServer`, tools declared with `@mcp.tool()`) and reuses the [`orbit_api`](../api) package for all file access.
+An [MCP](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, ...) list, read, create, update, delete and comment on [Orbit](../../Orbit) issues, projects and workspaces. It is built with the MCP Python SDK (`from mcp.server import MCPServer`, tools declared with `@mcp.tool()`) and reuses the [`orbit_api`](../api) package for all file access.
 
 ```
 Claude ──MCP (stdio)──► server.py ──► orbit_api.inbox ──► Inbox/*.json ──► Orbit applies them
@@ -28,13 +28,14 @@ Replace `<absolute path to integrations/mcp>` with the real path of this folder 
 
 | Tool | What it does |
 | --- | --- |
-| `list_issues` | Returns every issue in Orbit. Read-only. |
-| `get_issue(code)` | Returns one issue by code (case-insensitive); errors if it does not exist. Read-only. |
+| `list_issues` | Returns every issue in Orbit, complete, including `comments`. Read-only. |
+| `get_issue(code, workspace=None, project=None)` | Returns one issue by code (case-insensitive) with its full `comments`; errors if it does not exist or the code is ambiguous (the error lists the workspace / project choices). Read-only. |
 | `list_projects(workspace=None)` | Returns the distinct project names (as written in Orbit, case-sensitive: `QA` and `qa` can both appear), sorted, read from `structure.json` (so projects with no issues show up). With `workspace` (case/spaces-insensitive) only that workspace's projects; errors if it does not exist. Read-only. |
 | `list_workspaces` | Returns the workspace names, in Orbit's order (from `structure.json`); errors if there are none. Read-only. |
 | `create_issue(issue)` | Leaves an order to create an issue; `workspace` and `project` are required and must exist together (the project has to exist in that workspace). Returns the order with its `id`. |
 | `update_issue(code, changes)` | Leaves an order to change only the fields given; errors if the code is missing or there are no changes. To move it, send `project` AND `workspace`. Only `due_date` may be `null` (it clears the date); `project`/`workspace` sent as `null` count as "not sent"; `null` in any other field is an error naming the field. A whitespace-only `title` is rejected. |
 | `delete_issue(code)` | Leaves an order to delete an issue; errors if the code does not exist. |
+| `add_comment(code, text, workspace=None, project=None)` | Leaves an order to add a comment to an issue (text stripped); errors if no issue matches, the code is ambiguous, a deletion of that code is still pending, or the text is blank or has a null character. See [Comments](#comments). |
 | `create_project(name, workspace, details="")` | Leaves an order to create a project in an existing workspace; errors if the name is empty or the workspace already has it (case-insensitive; the error names the workspace and the existing project). |
 | `update_project(project, workspace, name=None, details=None, move_to_workspace=None)` | Renames, changes the description and/or moves a project; errors if there is nothing to change or the final workspace already has that name. |
 | `delete_project(project, workspace)` | Leaves an order to delete a project with all its issues; errors if it does not exist. |
@@ -43,6 +44,20 @@ Replace `<absolute path to integrations/mcp>` with the real path of this folder 
 | `delete_workspace(workspace, force=False)` | Leaves an order to delete a workspace with all its projects and issues. A workspace with projects needs `force=true`; the last workspace can never be deleted. |
 
 Writes are asynchronous: Orbit imports the order a few seconds later. The return value is the order (with its `id`), not the final issue.
+
+## Comments
+
+A comment starting with `[client]` is text meant for the client; a comment without the mark is internal. The mark is not checked by Orbit or by this server: it is a convention for whoever writes comments and whoever reads them.
+
+A client note:
+
+- is in English, 2 to 4 sentences, saying what happened and the real current state, without promising work that has not started;
+- has no technical IDs, internal data or names of other clients;
+- has no email addresses and none of these words, singular or plural: password / passwd / pwd, passcode, passphrase, token, secret, bearer, credential, API key or private key: a safety filter would hide the whole issue from the client sync.
+
+The most recent `[client]` comment is the one that counts. Comments cannot be edited or deleted through the MCP server or the API: to correct a note add a newer one, to withdraw it add `[client]` with no other text.
+
+Issue codes can repeat in different workspaces or projects, so `get_issue` and `add_comment` take an optional `workspace` / `project` and refuse an ambiguous code. `update_issue` and `delete_issue` do not: with a repeated code Orbit rejects their order.
 
 ## Design decisions
 
@@ -83,6 +98,7 @@ They are hermetic and never write to Orbit's real folders:
 | `test_create_issue.py` | `create_issue`: order content, defaults, atomic write, invalid input writes nothing |
 | `test_update_issue.py` | `update_issue`: only sent fields travel, `due_date: null`, explicit nulls (rejected except `due_date`; null `project`/`workspace` = not sent), whitespace titles, exact enum values, error paths |
 | `test_delete_issue.py` | `delete_issue`: order content, prefix codes, error paths (also through `call_tool`) |
+| `test_add_comment.py` | `add_comment`: order content, error paths, and `comments` in `get_issue` / `list_issues` |
 | `test_list_workspaces.py` | `list_workspaces`: Orbit's order, exact names, no structure file |
 | `test_create_project.py` | `create_project`: exact workspace name, per-workspace uniqueness, blank names, nothing written on error |
 | `test_update_project.py` | `update_project`: rename, details, move, collisions in the final workspace, error paths |

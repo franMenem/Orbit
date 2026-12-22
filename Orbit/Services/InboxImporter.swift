@@ -7,13 +7,14 @@ import os
 /// as JSON files in `~/Library/Application Support/Orbit/Inbox/`.
 ///
 /// Each file has an optional `"action"`: `create` (default if missing),
-/// `update` or `delete`. Files are processed from oldest to newest,
+/// `update`, `delete` or `add_comment`. Files are processed from oldest to newest,
 /// so a create followed by an update on the same issue is applied in order.
 ///
 /// Per-file contract:
 ///  - The file is decoded, the command is applied (create = same as
 ///    `NewIssueSheet.create()`; update = fields present; delete = same as
-///    `IssueListView.deleteSelected()`), `save()` is called, and ONLY after a
+///    `IssueListView.deleteSelected()`; add_comment = same as submitting a comment
+///    in `IssueDetailView`, text only), `save()` is called, and ONLY after a
 ///    successful save is the file deleted.
 ///  - If the file is invalid or the import fails, it is moved to `Inbox/Failed/`
 ///    and the error is logged. One bad file doesn't stop the others.
@@ -37,6 +38,7 @@ final class InboxImporter {
 
     enum ImportError: LocalizedError {
         case emptyTitle
+        case emptyComment
         case emptyProjectName
         case invalidDueDate(String)
         case noWorkspace
@@ -62,6 +64,7 @@ final class InboxImporter {
         var errorDescription: String? {
             switch self {
             case .emptyTitle:               "empty title"
+            case .emptyComment:             "empty comment text"
             case .emptyProjectName:         "empty project"
             case .invalidDueDate(let s):    "invalid due_date: \(s)"
             case .noWorkspace:              "there is no workspace yet, so no project can be resolved (Orbit has not finished its first-launch setup); the order stays in the Inbox and is retried later"
@@ -94,6 +97,7 @@ final class InboxImporter {
 
     enum Action: String {
         case create, update, delete
+        case addComment      = "add_comment"
         case createWorkspace = "create_workspace"
         case updateWorkspace = "update_workspace"
         case deleteWorkspace = "delete_workspace"
@@ -180,6 +184,16 @@ final class InboxImporter {
 
     struct DeletePayload: Decodable {
         let code: String
+    }
+
+    /// Shape of an `add_comment` JSON. `id` becomes the comment's id (idempotency);
+    /// `workspace` / `project` tell apart issues that share a code.
+    struct AddCommentPayload: Decodable {
+        let id: UUID?
+        let code: String
+        let workspace: String?
+        let project: String?
+        let text: String
     }
 
     private struct ActionProbe: Decodable {
@@ -319,6 +333,8 @@ final class InboxImporter {
             return try update(try decoder.decode(UpdatePayload.self, from: data), in: context)
         case .delete:
             return try delete(try decoder.decode(DeletePayload.self, from: data), in: context)
+        case .addComment:
+            return try addComment(try decoder.decode(AddCommentPayload.self, from: data), in: context)
         case .createWorkspace:
             return try createWorkspace(try decoder.decode(CreateWorkspacePayload.self, from: data), in: context)
         case .updateWorkspace:
@@ -494,14 +510,55 @@ final class InboxImporter {
         return .deleted
     }
 
+    // MARK: - add_comment
+
+    /// Same path as `IssueDetailView`'s comment `submit()` (text only): trimmed
+    /// text, both sides of the relationship, and `issue.updatedAt` left alone.
+    private func addComment(_ p: AddCommentPayload, in context: ModelContext) throws -> Outcome {
+        let text = p.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw ImportError.emptyComment }
+
+        // Idempotency: already imported (e.g. crash between save and delete).
+        if let id = p.id,
+           try context.fetchCount(FetchDescriptor<Comment>(predicate: #Predicate { $0.id == id })) > 0 {
+            return .duplicate
+        }
+
+        let issue = try findIssue(code: p.code, workspace: p.workspace, project: p.project, in: context)
+        let comment = Comment(text: text)
+        if let id = p.id { comment.id = id }
+        comment.issue = issue
+        if issue.comments == nil { issue.comments = [] }
+        issue.comments?.append(comment)
+        context.insert(comment)
+        do {
+            try context.save()
+        } catch {
+            // Undo only our own changes (see `create`).
+            issue.comments?.removeAll { $0.persistentModelID == comment.persistentModelID }
+            context.delete(comment)
+            throw error
+        }
+        return .imported
+    }
+
     // MARK: - Issue and label helpers
 
-    /// Looks up by `Issue.code` (trim, case-insensitive). If there is more than one
-    /// (two projects with the same 3-letter prefix) it is ambiguous and fails.
-    private func findIssue(code: String, in context: ModelContext) throws -> Issue {
+    /// Looks up by `Issue.code` (trim, case-insensitive), optionally narrowed by the
+    /// issue's workspace and project names (same matching; nil or blank = no filter).
+    /// If more than one is left (two projects with the same 3-letter prefix) it is
+    /// ambiguous and fails.
+    private func findIssue(code: String, workspace: String? = nil, project: String? = nil,
+                           in context: ModelContext) throws -> Issue {
         let wanted = Self.normalize(code)
         guard !wanted.isEmpty else { throw ImportError.emptyCode }
-        let matches = try context.fetch(FetchDescriptor<Issue>()).filter { Self.normalize($0.code) == wanted }
+        let wantedWorkspace = Self.normalize(workspace ?? "")
+        let wantedProject = Self.normalize(project ?? "")
+        let matches = try context.fetch(FetchDescriptor<Issue>()).filter {
+            Self.normalize($0.code) == wanted
+                && (wantedWorkspace.isEmpty || Self.normalize($0.project?.workspace?.name ?? "") == wantedWorkspace)
+                && (wantedProject.isEmpty || Self.normalize($0.project?.name ?? "") == wantedProject)
+        }
         guard let first = matches.first else { throw ImportError.unknownCode(code) }
         guard matches.count == 1 else { throw ImportError.ambiguousCode(code) }
         return first

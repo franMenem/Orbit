@@ -5,7 +5,7 @@ The `orbit_api` package: everything needed to talk to Orbit through its inbox an
 | Module | Role |
 | --- | --- |
 | `inbox.py` | The only module that touches files. Writes orders to the inbox, reads the export (`issues.json`) and `structure.json` (workspaces and projects). Knows nothing about HTTP; returns `None` when something does not exist. |
-| `models.py` | Pydantic models (`NewIssue`, `Issue`, `IssueUpdate`; `workspace` is required on a new issue) and the enums (`IssueStatus`, `IssuePriority`) that mirror Orbit's Swift enums. |
+| `models.py` | Pydantic models (`NewIssue`, `Issue`, `IssueUpdate`, `Comment`, `NewComment`; `workspace` is required on a new issue) and the enums (`IssueStatus`, `IssuePriority`) that mirror Orbit's Swift enums. |
 | `main.py` | FastAPI app: routes, status codes and `HTTPException`s. |
 | `new_issue.py` | CLI that creates an issue without the server running. |
 
@@ -24,15 +24,24 @@ Interactive docs are at `http://127.0.0.1:8000/docs`.
 | Method | Path | Description |
 | --- | --- | --- |
 | `POST` | `/issues` | Create an issue (writes an order to the inbox, responds 201) |
-| `GET` | `/issues` | List all issues from the latest Orbit export |
+| `GET` | `/issues` | List all issues, with their `comments`, from the latest Orbit export |
 | `GET` | `/issues/pendientes` | List orders in the inbox that Orbit has not applied yet |
-| `GET` | `/issues/{code}` | Get one issue by code (e.g. `ORB-1`, case-insensitive), 404 if missing |
+| `GET` | `/issues/{code}` | Get one issue, with its `comments`, by code (e.g. `ORB-1`, case-insensitive); optional `?workspace=&project=`. 404 if missing, 409 if the code is ambiguous |
 | `PATCH` | `/issues/{code}` | Request an update; only the fields sent change (responds 202) |
 | `DELETE` | `/issues/{code}` | Request a deletion (responds 202) |
+| `POST` | `/issues/{code}/comments` | Request a new comment, body `{"text": "...", "workspace": null, "project": null}` (responds 202; 404 if no issue matches, 409 if the code is ambiguous or a deletion of it is pending, 422 if the text is empty, blank or has a null character) |
 
 A new issue requires `workspace` and `project` in the body (a missing `workspace` is a 422). The HTTP API does not check that the project exists in that workspace; the MCP tools do. Orbit no longer creates unknown projects on its own, so create the project first. The API only handles issues: projects and workspaces are managed through the MCP tools.
 
-`PATCH` and `DELETE` answer 202 (Accepted) because Orbit applies the order after the response. `PATCH` with an empty body is a 422 and an unknown code is a 404; neither writes anything. (`pendientes` is Spanish for "pending"; the path is part of the public contract and was kept as is.)
+`comments` is a list of `{id, text, created_at}`, oldest first, and `[]` when the export predates comments.
+
+Issue codes can repeat in different workspaces or projects. A 409 carries `detail.message` and `detail.options`, the `{workspace, project}` pairs to choose from. An issue those filters cannot single out (no workspace, or the same pair as another one) is not listed: comment on it from Orbit; `options` is empty when none can be picked. The comment `POST` also answers 409 (with empty `options`) while a deletion of that code waits in the inbox, because Orbit reuses codes: try again once Orbit has applied it. `PATCH` and `DELETE` do not take these filters: with a repeated code Orbit rejects their order.
+
+### Client notes
+
+A comment starting with `[client]` is text meant for the client; a comment without the mark is internal. Neither Orbit nor this API checks the mark. A client note is in English, 2 to 4 sentences, saying what happened and the real current state (no promises of work that has not started), with no technical IDs, internal data or names of other clients, and with no email addresses and none of these words, singular or plural: password / passwd / pwd, passcode, passphrase, token, secret, bearer, credential, API key or private key (a safety filter would hide the whole issue from the client sync). The most recent `[client]` comment counts. Comments cannot be edited or deleted here: to correct a note add a newer one, to withdraw it add `[client]` with no other text.
+
+`PATCH`, `DELETE` and the comment `POST` answer 202 (Accepted) because Orbit applies the order after the response. `PATCH` with an empty body is a 422 and an unknown code is a 404; neither writes anything. (`pendientes` is Spanish for "pending"; the path is part of the public contract and was kept as is.)
 
 ## CLI
 
@@ -60,10 +69,10 @@ for f in test_*.py; do uv run python "$f"; done
 | File | Covers |
 | --- | --- |
 | `test_guard.py` | the write guard itself (against a temporary folder): `Path`/`os`/`open`/`io.FileIO` writes, links, `chmod`/`truncate`/`utime`/`mkfifo`, `dir_fd` calls and `shutil.rmtree`; plus the Env's real-inbox check |
-| `test_inbox.py` | `save_new_issue`: atomic write (`.tmp` then rename), folder creation, no leftovers; `get_pending_orders` ignores `Failed/` and `.tmp`; exact code lookup; enum values |
+| `test_inbox.py` | `save_new_issue`: atomic write (`.tmp` then rename), folder creation, no leftovers; `get_pending_orders` ignores `Failed/` and `.tmp`; exact code lookup; `find_issue` (NFC, blank code, which choices an ambiguous code offers); enum values |
 | `test_api_create.py` | `POST /issues`, validation errors (missing `project`/`workspace`, whitespace-only title), `GET /issues/pendientes` |
 | `test_api_read.py` | `GET /issues` and `GET /issues/{code}` against the fixture export (prefix and substring codes give 404) |
-| `test_api_update_delete.py` | `PATCH` and `DELETE` commands, 404/422 paths |
+| `test_api_update_delete.py` | `PATCH`, `DELETE` and comment `POST` commands, 404/422 paths |
 | `test_new_issue_cli.py` | the CLI, including exit codes (missing `--project`/`--workspace`, bad `--due`/`--priority`, whitespace title), `--inbox` being honoured and its default |
 
 All of them are hermetic: they point `main.INBOX` / `main.EXPORT` at a temp inbox and a fixture export (`TST-n` codes), patch the "real" constants in `orbit_api.inbox` at a trap folder that must stay empty, and run under the write guard from `../testkit/orbit_testkit.py`, which aborts any write under `~/Library/Application Support/Orbit`.

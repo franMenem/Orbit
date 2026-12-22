@@ -1,9 +1,10 @@
 """
 server.py: MCP server that exposes Orbit issues to MCP clients (e.g. Claude).
 
-Thirteen tools: list_issues, get_issue, list_projects, list_workspaces,
-create_issue, update_issue, delete_issue, create_project, update_project,
-delete_project, create_workspace, update_workspace, delete_workspace.
+Fourteen tools: list_issues, get_issue, list_projects, list_workspaces,
+create_issue, update_issue, delete_issue, add_comment, create_project,
+update_project, delete_project, create_workspace, update_workspace,
+delete_workspace.
 Reads come from Orbit's export files (issues.json and structure.json); writes
 leave an order in Orbit's inbox (see orbit_api/inbox.py), so they are
 asynchronous.
@@ -17,7 +18,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from orbit_api import inbox
-from orbit_api.models import Issue, IssueUpdate, NewIssue
+from orbit_api.models import Issue, IssueUpdate, NewComment, NewIssue
 
 mcp = MCPServer("Orbit")
 
@@ -32,10 +33,11 @@ def list_issues() -> list[Issue]:
     """Return all the issues that exist in Orbit.
 
     Each issue comes complete: code, title, project, details, status,
-    priority, due_date, labels, solution, created_at and updated_at.
+    priority, due_date, labels, solution, created_at, updated_at and comments
+    (oldest first).
 
     Use it when the user wants to know which issues exist. Also use it
-    before updating or deleting an issue: those tools need the exact `code`
+    before updating, deleting or commenting on an issue: those tools need the exact `code`
     (for example "ORB-7"), so look it up here instead of making it up or
     asking the user for it.
 
@@ -48,26 +50,46 @@ def list_issues() -> list[Issue]:
 
 
 @mcp.tool()
-def get_issue(code: str) -> Issue:
+def get_issue(
+    code: str, workspace: str | None = None, project: str | None = None
+) -> Issue:
     """Return one Orbit issue from its code.
 
     The issue comes complete: code, title, project, details, status,
-    priority, due_date, labels, solution, created_at and updated_at.
+    priority, due_date, labels, solution, created_at, updated_at and comments
+    (oldest first, each with id, full text and created_at).
 
     Use it when the user asks about one particular issue and you already
     have its code. If you do not have it (for example, they say "the login
     one"), look it up first with list_issues.
 
-    If the code does not exist, it returns an error.
+    Codes can repeat in different workspaces or projects. If the code is
+    ambiguous it returns an error listing the choices: call again with
+    workspace (and project if needed). It also fails if no issue matches.
 
     Read-only: it does not create, update or delete anything.
 
     - code: the issue code, for example "ORB-7". Case-insensitive.
+    - workspace, project: optional, to say which issue when codes repeat.
+      Case-insensitive.
     """
-    issue = inbox.get_issue(inbox.EXPORT, code)
+    try:
+        issue = inbox.find_issue(inbox.EXPORT, code, workspace, project)
+    except inbox.AmbiguousCode as error:
+        raise ToolError(str(error))
     if issue is None:
-        raise ToolError(f"{code} does not exist. Use list_issues to see the codes")
+        raise not_found(code, workspace, project)
     return Issue.model_validate(issue)
+
+
+def not_found(code: str, workspace: str | None, project: str | None) -> ToolError:
+    """The error of get_issue and add_comment when no issue matches."""
+    where = "".join(
+        f' in {kind} "{name.strip()}"'
+        for kind, name in (("workspace", workspace), ("project", project))
+        if name and name.strip()
+    )
+    return ToolError(f"{code} does not exist{where}. Use list_issues to see the codes")
 
 
 @mcp.tool()
@@ -118,6 +140,10 @@ def delete_issue(code: str) -> dict[str, Any]:
 
     If the code does not exist, it returns an error and deletes nothing.
 
+    It does not accept workspace or project. If get_issue says the code is
+    ambiguous, do not call this tool (Orbit rejects the order): tell the user
+    to delete the issue from Orbit.
+
     Delete-only: it does not create or update any issue.
 
     - code: the issue code, for example "ORB-7". Case-insensitive.
@@ -142,6 +168,10 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
 
     If the code does not exist, it returns an error and updates nothing.
     If you send no changes, it returns an error.
+
+    It does not accept workspace or project. If get_issue says the code is
+    ambiguous, do not call this tool (Orbit rejects the order): tell the user
+    to update the issue from Orbit.
 
     Update-only: it does not create or delete any issue.
 
@@ -186,6 +216,65 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
         )
 
     return inbox.update_issue(code, data, inbox.EXPORT, INBOX_DIR)
+
+
+@mcp.tool()
+def add_comment(
+    code: str, text: str, workspace: str | None = None, project: str | None = None
+) -> dict[str, Any]:
+    """Add a comment to an Orbit issue.
+
+    It is asynchronous: this leaves an order in Orbit's inbox and Orbit adds
+    the comment within seconds (or the next time it is opened). The returned
+    dict is that order with its "id" (NOT the issue code). Do not call it
+    again because get_issue does not show the comment yet: that would add it
+    twice. Right after moving the issue or renaming its project, wait until
+    get_issue shows the change before commenting.
+
+    If you do not have the exact code, look it up with list_issues. Codes can
+    repeat in different workspaces or projects: pass workspace (and project)
+    when you know them, and if the tool says the code is ambiguous, ask the
+    user which issue they mean.
+
+    Client notes: a comment starting with `[client]` is text meant for the
+    client. Anything meant for the client must start with that mark; a comment
+    without it is internal. A client note:
+    - is in English, 2 to 4 sentences: what happened and the real current
+      state, without promising work that has not started;
+    - has no technical IDs, internal data or names of other clients;
+    - has no email addresses and none of these words, singular or plural:
+      password / passwd / pwd, passcode, passphrase, token, secret, bearer,
+      credential, API key or private key. A safety filter would hide the whole
+      issue from the client sync.
+    The most recent `[client]` comment is the one that counts.
+
+    Comments cannot be edited or deleted with these tools: to correct a client
+    note add a newer one, to withdraw it add `[client]` with no other text.
+
+    It returns an error and adds nothing if the text is blank or has a null
+    character, no issue matches, the code is ambiguous, or a deletion of that
+    code is still pending (try again once Orbit has applied it).
+
+    - code: the issue code, for example "ORB-7". Case-insensitive.
+    - text: the comment. Surrounding whitespace is removed.
+    - workspace, project: optional, the issue's workspace and project.
+      Case-insensitive.
+    """
+    try:
+        comment = NewComment(text=text)
+    except ValueError:
+        if "\x00" in text:
+            raise ToolError("The comment has a null character (\\x00). Remove it")
+        raise ToolError("The comment is empty. Ask the user what it should say")
+    try:
+        order = inbox.add_comment(
+            code, comment.text, inbox.EXPORT, INBOX_DIR, workspace, project
+        )
+    except (inbox.AmbiguousCode, inbox.PendingDelete) as error:
+        raise ToolError(str(error))
+    if order is None:
+        raise not_found(code, workspace, project)
+    return order
 
 
 @mcp.tool()

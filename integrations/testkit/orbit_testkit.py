@@ -504,6 +504,32 @@ def fixture_structure():
     return copy.deepcopy(FIXTURE_STRUCTURE)
 
 
+# What a `[client]` note must not contain: every place that documents the
+# convention has to list all of it.
+CLIENT_NOTE_FORBIDDEN = (
+    "password / passwd / pwd",
+    "passcode",
+    "passphrase",
+    "token",
+    "secret",
+    "bearer",
+    "credential",
+    "API key",
+    "private key",
+    "singular or plural",
+    "email addresses",
+)
+
+
+def fixture_issues_with_repeated_codes():
+    """fixture_issues() plus issues that reuse codes, as real Orbit data can:
+    TST-1 also in personal / Roadmap, and TST-2 twice in the same project."""
+    rows = fixture_issues()
+    rows.append(_issue("TST-1", "personal", "Roadmap", "todo", 1, title="Twin"))
+    rows.append(_issue("TST-2", "personal", "alpha", "todo", 1, title="Clone"))
+    return rows
+
+
 # The two fixtures have to agree: every issue's project exists in the issue's
 # workspace (Orbit exports the project's workspace name on every issue).
 _PROJECTS_BY_WORKSPACE = {

@@ -288,9 +288,9 @@ struct InboxImporterTests {
     }
 
     @discardableResult
-    private func seedProject(_ env: Env, name: String = "Orbit") throws -> Project {
+    private func seedProject(_ env: Env, name: String = "Orbit", in workspace: Workspace? = nil) throws -> Project {
         let project = Project(name: name)
-        project.workspace = env.workspace
+        project.workspace = workspace ?? env.workspace
         env.context.insert(project)
         try env.context.save()
         return project
@@ -632,5 +632,157 @@ struct InboxImporterTests {
         #expect(await eventually { (try? self.issues(env.context).count) == 1 })
         #expect(await eventually { !FileManager.default.fileExists(atPath: file.path) })
         #expect(await eventually { (try? String(contentsOf: exportURL, encoding: .utf8))?.contains("Live") == true })
+    }
+
+    // MARK: - add_comment
+
+    @Test func addCommentDecodesAndAddsItTrimmed() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let project = try seedProject(env)
+        let target = try addIssue(env, project)
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        target.updatedAt = stamp
+        try env.context.save()
+
+        let id = UUID()
+        let file = try write("""
+        {"action": "add_comment", "id": "\(id.uuidString.lowercased())", "code": " \(target.code.lowercased()) ", "text": "  [client] café\\nsecond line \\n "}
+        """, in: env.inbox)
+
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.imported == 1 && summary.failed == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let comment = try #require(target.unwrappedComments.first)
+        #expect(target.unwrappedComments.count == 1)
+        #expect(comment.id == id)
+        #expect(comment.text == "[client] café\nsecond line")
+        #expect(comment.issue?.persistentModelID == target.persistentModelID)
+        // Same as the UI: commenting does not touch updatedAt.
+        #expect(target.updatedAt == stamp)
+        #expect(!env.context.hasChanges)
+    }
+
+    @Test func addCommentIsIdempotentById() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let target = try addIssue(env, try seedProject(env))
+        let order = """
+        {"action": "add_comment", "id": "\(UUID().uuidString)", "code": "\(target.code)", "text": "once"}
+        """
+        try write(order, in: env.inbox)
+        #expect(env.importer.importPending(into: env.context).imported == 1)
+        try write(order, in: env.inbox)
+
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.duplicates == 1 && summary.imported == 0 && summary.failed == 0)
+        #expect(try env.context.fetchCount(FetchDescriptor<Orbit.Comment>()) == 1)
+        #expect(files(in: env.inbox).isEmpty)
+    }
+
+    @Test func invalidAddCommentGoesToFailed() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let project = try seedProject(env)
+        let target = try addIssue(env, project)
+        let twin = try addIssue(env, project)
+        let other = try addIssue(env, project)
+        twin.code = other.code
+        try env.context.save()
+
+        try write(#"{"action": "add_comment", "code": "\#(target.code)", "text": ""}"#, named: "empty.json", in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "\#(target.code)", "text": " \n\t "}"#, named: "blank.json", in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "ZZZ-9", "text": "x"}"#, named: "unknown.json", in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "\#(other.code)", "text": "x"}"#, named: "ambiguous.json", in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "\#(target.code)"}"#, named: "notext.json", in: env.inbox)
+
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.failed == 5 && summary.imported == 0)
+        #expect(files(in: env.inbox.appendingPathComponent("Failed"))
+                == ["ambiguous.json", "blank.json", "empty.json", "notext.json", "unknown.json"])
+        #expect(try env.context.fetchCount(FetchDescriptor<Orbit.Comment>()) == 0)
+    }
+
+    /// Two issues with the same code in two workspaces (same project name in both).
+    private func seedTwins(_ env: Env) throws -> (mine: Orbit.Issue, other: Orbit.Issue) {
+        let second = Workspace(name: "Second")
+        env.context.insert(second)
+        let mine = try addIssue(env, try seedProject(env, name: "Web"))
+        let other = try addIssue(env, try seedProject(env, name: "Web", in: second))
+        try env.context.save()
+        #expect(mine.code == other.code)
+        return (mine, other)
+    }
+
+    @Test func addCommentQualifiedByWorkspaceLandsOnlyOnThatIssue() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let (mine, other) = try seedTwins(env)
+
+        try write(#"{"action": "add_comment", "code": "\#(other.code)", "workspace": " SECOND ", "text": "for second"}"#, in: env.inbox)
+        #expect(env.importer.importPending(into: env.context).imported == 1)
+        #expect(other.unwrappedComments.map(\.text) == ["for second"])
+        #expect(mine.unwrappedComments.isEmpty)
+
+        // Both filters, as the API sends them; a blank one is no filter.
+        try write(#"{"action": "add_comment", "code": "\#(mine.code)", "workspace": "ws", "project": "web", "text": "for ws"}"#, in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "\#(mine.code)", "workspace": "Second", "project": " ", "text": "again"}"#, in: env.inbox)
+        #expect(env.importer.importPending(into: env.context).imported == 2)
+        #expect(mine.unwrappedComments.map(\.text) == ["for ws"])
+        #expect(Set(other.unwrappedComments.map(\.text)) == ["for second", "again"])
+    }
+
+    @Test func addCommentWithAmbiguousOrUnmatchedQualifierGoesToFailed() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let (mine, _) = try seedTwins(env)
+        let code = mine.code
+
+        try write(#"{"action": "add_comment", "code": "\#(code)", "text": "x"}"#, named: "unqualified.json", in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "\#(code)", "project": "Web", "text": "x"}"#, named: "sameproject.json", in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "\#(code)", "workspace": "Nope", "text": "x"}"#, named: "noworkspace.json", in: env.inbox)
+        try write(#"{"action": "add_comment", "code": "\#(code)", "workspace": "WS", "project": "Nope", "text": "x"}"#, named: "noproject.json", in: env.inbox)
+
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.failed == 4 && summary.imported == 0)
+        #expect(try env.context.fetchCount(FetchDescriptor<Orbit.Comment>()) == 0)
+    }
+
+    @Test func importedCommentReachesTheExport() async throws {
+        let env = try makeEnv()
+        let exportDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OrbitExportTests-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: env.inbox)
+            try? FileManager.default.removeItem(at: exportDir)
+        }
+        let target = try addIssue(env, try seedProject(env))
+        let exportURL = exportDir.appendingPathComponent("issues.json")
+        let sync = InboxSync(importer: env.importer,
+                             exporter: IssueSnapshotExporter(exportURL: exportURL),
+                             exportDebounce: .milliseconds(150), watchDebounce: 0.1)
+        sync.start(context: env.context)
+        defer { sync.stop() }
+
+        func comments() -> [[String: String]] {
+            guard let data = try? Data(contentsOf: exportURL),
+                  let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+            else { return [] }
+            return rows.first?["comments"] as? [[String: String]] ?? []
+        }
+        #expect(comments().isEmpty)
+
+        let id = UUID()
+        try write("""
+        {"action": "add_comment", "id": "\(id.uuidString)", "code": "\(target.code)", "text": "[client] hello"}
+        """, in: env.inbox)
+
+        #expect(await eventually { comments().count == 1 })
+        #expect(comments().first?["id"] == id.uuidString)
+        #expect(comments().first?["text"] == "[client] hello")
     }
 }

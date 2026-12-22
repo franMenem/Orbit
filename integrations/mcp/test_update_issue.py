@@ -39,6 +39,19 @@ doc = (server.update_issue.__doc__ or "").lower()
 assert "list_issues" in doc, "the docstring has to say where to get the code"
 
 target = "TST-2"
+# Codes can repeat: the description has to say what to do then.
+_description = next(
+    " ".join(t.description.split())
+    for t in asyncio.run(server.mcp.list_tools())
+    if t.name == "update_issue"
+)
+for _phrase in (
+    "does not accept workspace or project",
+    "code is ambiguous, do not call this tool",
+    "from Orbit",
+):
+    assert _phrase in _description, f"update_issue does not say {_phrase!r}"
+
 with env:
     env.point_mcp(inbox, server)  # real-inbox constant -> trap, INBOX_DIR -> temp
     tmp = env.inbox

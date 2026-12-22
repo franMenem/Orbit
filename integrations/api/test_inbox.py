@@ -23,6 +23,7 @@ main.py
 
 import json
 import os
+import unicodedata
 
 import sys
 from pathlib import Path
@@ -199,6 +200,64 @@ def test_get_issue_matches_the_exact_code_only():
         assert inbox.get_issue(env.export, bad) is None, f"{bad!r} must not match"
 
 
+def export_of(*rows):
+    """A temp export with these (code, workspace, project) issues."""
+    path = env.new_dir() / "issues.json"
+    issues = [
+        {"code": code, "workspace": workspace, "project": project}
+        for code, workspace, project in rows
+    ]
+    path.write_text(json.dumps(issues, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_find_issue_compares_in_nfc():
+    nfd = lambda text: unicodedata.normalize("NFD", text)
+    nfc = lambda text: unicodedata.normalize("NFC", text)
+    assert nfd("Estudio Ñandú") != nfc("Estudio Ñandú")
+    export = export_of((nfd("ÑAN-1"), nfd("Estudio Ñandú"), nfd("Catálogo")))
+    found = inbox.find_issue(export, nfc("ñan-1"), nfc("estudio ñandú"), nfc("catálogo"))
+    assert found is not None and found["workspace"] == nfd("Estudio Ñandú")
+
+
+def test_find_issue_with_a_blank_code_matches_nothing():
+    export = export_of(("", "Acme Labs", "Portal"))
+    for code in ("", "   ", None):
+        assert inbox.find_issue(export, code) is None, repr(code)
+        assert inbox.find_issue(export, code, "Acme Labs", "Portal") is None
+
+
+def ambiguity(export, code, **filters):
+    try:
+        inbox.find_issue(export, code, **filters)
+    except inbox.AmbiguousCode as error:
+        return error
+    raise AssertionError(f"{code} should be ambiguous")
+
+
+def test_ambiguous_code_only_offers_what_the_filters_can_pick():
+    # One of the two has no workspace: it cannot be picked.
+    error = ambiguity(export_of(("ACM-1", "Acme Labs", "Portal"), ("ACM-1", "", "")), "ACM-1")
+    assert error.options == [{"workspace": "Acme Labs", "project": "Portal"}]
+    assert "from Orbit" in str(error) and 'workspace ""' not in str(error)
+    # A pair shared by two issues does not tell them apart.
+    export = export_of(
+        ("ACM-1", "Acme Labs", "Portal"),
+        ("ACM-1", "Acme Labs", "Portal"),
+        ("ACM-1", "Globex", "Intranet"),
+    )
+    error = ambiguity(export, "ACM-1")
+    assert error.options == [{"workspace": "Globex", "project": "Intranet"}]
+    assert "from Orbit" in str(error)
+    # Without project the filter is the workspace alone, which matches both.
+    error = ambiguity(export_of(("ACM-1", "Globex", ""), ("ACM-1", "Globex", "Intranet")), "ACM-1")
+    assert error.options == [{"workspace": "Globex", "project": "Intranet"}]
+    # None can be picked.
+    error = ambiguity(export_of(("ACM-1", "", ""), ("ACM-1", "", "")), "ACM-1")
+    assert error.options == []
+    assert "from Orbit" in str(error) and "Call again" not in str(error)
+
+
 if __name__ == "__main__":
     with env:
         test_returns_the_issue_with_an_id()
@@ -211,4 +270,7 @@ if __name__ == "__main__":
         test_issue_with_every_status_and_priority_is_written_exactly()
         test_get_pending_orders_reads_only_top_level_json()
         test_get_issue_matches_the_exact_code_only()
+        test_find_issue_compares_in_nfc()
+        test_find_issue_with_a_blank_code_matches_nothing()
+        test_ambiguous_code_only_offers_what_the_filters_can_pick()
     print("inbox.py OK. Now run the other API tests too.")
