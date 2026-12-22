@@ -359,7 +359,7 @@ struct HistorySyncModelTests {
         model.task?.cancel()
         await model.waitUntilSettled()
 
-        #expect(model.state == .failed(.couldNotLaunch("The upload was interrupted."), duringUpload: true))
+        #expect(model.state == .failed(.interrupted, duringUpload: true))
     }
 
     // MARK: - Window
@@ -380,6 +380,28 @@ struct HistorySyncModelTests {
         #expect(!model.canUpload)
         await model.waitUntilSettled()
         #expect(model.canClose)
+    }
+
+    @Test func terminationIsBlockedExactlyWhileUploading() async {
+        let runner = FakeCommandRunner()
+        runner.results = [success(), scriptError]
+        let model = makeModel(runner: runner)
+        #expect(!model.blocksTermination)
+
+        model.loadPreview()
+        #expect(!model.blocksTermination)
+        await model.waitUntilSettled()
+        #expect(!model.blocksTermination)
+
+        model.upload()
+        #expect(model.blocksTermination)
+        await model.waitUntilSettled()
+        #expect(!model.blocksTermination)
+    }
+
+    /// Tests never build `shared`, and asking must not build it either.
+    @Test func quittingIsNotBlockedWithoutTheSharedModel() {
+        #expect(!HistorySyncModel.blocksTermination)
     }
 
     @Test func uploadFailureTextNeverClaimsNothingWasWritten() {

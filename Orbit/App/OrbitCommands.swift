@@ -31,6 +31,8 @@ struct OrbitCommands: Commands {
 
             Button("Sincronizar historial…") {
                 actions.showHistorySync = true
+                // The sheet hangs from a main window.
+                MainWindowOpener.shared.bringForwardOrOpen()
             }
         }
 

@@ -20,13 +20,23 @@ import Observation
 
     /// The app's only instance, so a second window or a reopened sheet can never
     /// start a second upload while one runs. Lazy: tests never build it.
-    static let shared = HistorySyncModel(
-        service: HistorySyncService(
-            repoPath: { UserDefaults.standard.string(forKey: HistorySyncService.repoPathDefaultsKey) },
-            exportFolder: InboxSync.shared.exporter.exportURL.deletingLastPathComponent()
-        ),
-        refreshOrbit: { InboxSync.shared.importNow() }
-    )
+    static let shared: HistorySyncModel = {
+        let model = HistorySyncModel(
+            service: HistorySyncService(
+                repoPath: { UserDefaults.standard.string(forKey: HistorySyncService.repoPathDefaultsKey) },
+                exportFolder: InboxSync.shared.exporter.exportURL.deletingLastPathComponent()
+            ),
+            refreshOrbit: { InboxSync.shared.importNow() }
+        )
+        sharedIfCreated = model
+        return model
+    }()
+
+    /// `shared` once it has been built, to ask about it without building it.
+    private static var sharedIfCreated: HistorySyncModel?
+
+    /// Whether the app must not quit now: an upload of `shared` is running.
+    static var blocksTermination: Bool { sharedIfCreated?.blocksTermination ?? false }
 
     private(set) var state: State = .idle
 
@@ -50,6 +60,9 @@ import Observation
     var canClose: Bool {
         if case .uploading = state { false } else { true }
     }
+
+    /// Quitting would cut off a write halfway.
+    var blocksTermination: Bool { !canClose }
 
     func loadPreview() {
         switch state {
@@ -96,7 +109,7 @@ import Observation
             } catch is CancellationError {
                 // An interrupted upload may have written: it must stay visible.
                 outcome = duringUpload
-                    ? .failed(.couldNotLaunch("The upload was interrupted."), duringUpload: true)
+                    ? .failed(.interrupted, duringUpload: true)
                     : .idle
             } catch {
                 let failure = error as? HistorySyncError ?? .couldNotLaunch(String(describing: error))

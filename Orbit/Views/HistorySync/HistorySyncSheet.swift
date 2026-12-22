@@ -168,9 +168,9 @@ struct HistorySyncSheet: View {
                 .buttonStyle(OutlineNeutralButtonStyle())
                 .disabled(isBusy)
                 .opacity(isBusy ? 0.4 : 1)
+            // No keyboard shortcut: a stray Return must never upload.
             Button("Subir") { model.upload() }
                 .buttonStyle(OutlineAccentButtonStyle())
-                .keyboardShortcut(model.canUpload ? .defaultAction : nil)
                 .disabled(!model.canUpload)
                 .opacity(model.canUpload ? 1 : 0.4)
         }

@@ -157,15 +157,22 @@ final class NotificationTapHandler: NSObject, UNUserNotificationCenterDelegate {
     private func bringAWindowForward() {
         guard pending.windowNeeded else { return }
         pending.windowProvided()
-        let window = NSApp.orderedWindows.first { $0.canBecomeMain && !Self.isSettingsWindow($0) }
-        if let window {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            if !MainWindowOpener.shared.open() {
-                Self.log.error("A notification tap needed a window but no window opener was registered")
-            }
+        if !MainWindowOpener.shared.bringForwardOrOpen() {
+            Self.log.error("A notification tap needed a window but no window opener was registered")
         }
+    }
+}
+
+extension MainWindowOpener {
+    /// Brings a main window forward, or opens one when none is left. False when
+    /// one had to be opened and no opener was registered.
+    @discardableResult
+    func bringForwardOrOpen() -> Bool {
+        let window = NSApp.orderedWindows.first { $0.canBecomeMain && !Self.isSettingsWindow($0) }
+        guard let window else { return open() }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        return true
     }
 
     private static func isSettingsWindow(_ window: NSWindow) -> Bool {

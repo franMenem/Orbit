@@ -20,6 +20,8 @@ nonisolated enum HistorySyncError: Error, Equatable {
     case uvNotFound
     case couldNotLaunch(String)
     case timedOut
+    /// An upload was cancelled before it finished.
+    case interrupted
     /// `message` is the tail of stderr.
     case scriptFailed(exitCode: Int32, message: String)
     /// A successful exit code without the expected JSON; `message` is the tail of stderr.
@@ -40,6 +42,8 @@ nonisolated enum HistorySyncError: Error, Equatable {
             Self.appending(reason, to: "No se pudo iniciar uv. Revisá la instalación y volvé a intentar.")
         case .timedOut:
             "El script no terminó a tiempo y Orbit lo cortó."
+        case .interrupted:
+            "La subida se interrumpió antes de terminar."
         case .scriptFailed(let exitCode, let message):
             Self.appending(
                 message,

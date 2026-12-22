@@ -238,11 +238,15 @@ struct HistorySyncServiceTests {
         #expect(HistorySyncError.timedOut.userMessage == "El script no terminó a tiempo y Orbit lo cortó.")
     }
 
+    @Test func interruptedUploadHasItsOwnMessage() {
+        #expect(HistorySyncError.interrupted.userMessage == "La subida se interrumpió antes de terminar.")
+    }
+
     @Test func everyErrorHasASpanishUserMessage() {
         let errors: [HistorySyncError] = [
             .notConfigured, .scriptNotFound("/tmp/agent"), .envFileNotFound("/tmp/agent"), .uvNotFound,
             .couldNotLaunch("x"), .timedOut, .scriptFailed(exitCode: 1, message: ""),
-            .unexpectedOutput(message: ""),
+            .unexpectedOutput(message: ""), .interrupted,
         ]
         #expect(errors.allSatisfy { !$0.userMessage.isEmpty })
         #expect(HistorySyncError.notConfigured.userMessage.contains("Ajustes"))
