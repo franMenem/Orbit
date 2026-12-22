@@ -87,6 +87,17 @@ enum CommandRegistry {
             ))
         }
 
+        #if os(macOS)
+        if query.isEmpty || "Sincronizar historial…".localizedCaseInsensitiveContains(query) {
+            commands.append(PaletteCommand(
+                title: "Sincronizar historial…",
+                subtitle: "Historial de clientes → Neon",
+                icon: "arrow.triangle.2.circlepath",
+                action: { appActions.showHistorySync = true }
+            ))
+        }
+        #endif
+
         return commands
     }
 }

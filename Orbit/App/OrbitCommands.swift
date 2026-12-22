@@ -26,6 +26,12 @@ struct OrbitCommands: Commands {
             Button("New Workspace") {
                 actions.createWorkspaceSignal = true
             }
+
+            Divider()
+
+            Button("Sincronizar historial…") {
+                actions.showHistorySync = true
+            }
         }
 
         // Replaces the system "Toggle Sidebar" item (no NavigationSplitView any more).

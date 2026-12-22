@@ -30,6 +30,23 @@ Python cannot touch Orbit's database, so both sides exchange files under `~/Libr
 - Reads come from `Export/issues.json` (all issues) and `Export/structure.json` (workspaces and their projects), which only Orbit writes. The MCP tools use `structure.json` to validate workspace and project names before leaving an order.
 - Because Orbit applies orders after the fact, writes are asynchronous: a new issue gets its `code` (e.g. `ORB-31`) only when Orbit imports it.
 
+## History sync button
+
+On macOS, Orbit has a "Sincronizar historial…" command (File menu, command palette and the sidebar footer) that runs the sync script of a separate agent repository. Choose that repository's folder in Orbit's Settings, under "Historial de clientes".
+
+From that folder, Orbit runs a read-only preview and, only when you press "Subir", the upload of exactly that preview, identified by its hash:
+
+```sh
+uv run --env-file .env python -m scripts.sync_orbit --dry-run --json
+uv run --env-file .env python -m scripts.sync_orbit --json --yes HASH
+```
+
+- Orbit sets `ORBIT_EXPORT_PATH` itself, to its own `Export/` folder.
+- It never reads the `.env` (it only checks that it exists; `uv` hands it to the script), and it never passes `--allow-*` or `--purge`: run those by hand in a terminal.
+- Exit codes: `0` success, `2` some workspaces are blocked, `1` error.
+- An upload that fails may have written part of the changes. Load the preview again to see what is left.
+- `uv run` (without `--frozen`) may update that repository's `.venv` or `uv.lock`, exactly as when you run it by hand.
+
 ## Layout
 
 ```
