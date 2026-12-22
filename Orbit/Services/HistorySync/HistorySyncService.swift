@@ -39,7 +39,7 @@ nonisolated enum HistorySyncError: Error, Equatable {
         case .couldNotLaunch(let reason):
             Self.appending(reason, to: "No se pudo iniciar uv. Revisá la instalación y volvé a intentar.")
         case .timedOut:
-            "El script tardó demasiado y se detuvo. Revisá la conexión a internet y volvé a intentar."
+            "El script no terminó a tiempo y Orbit lo cortó."
         case .scriptFailed(let exitCode, let message):
             Self.appending(
                 message,
@@ -126,6 +126,13 @@ nonisolated struct HistorySyncService: Sendable {
     }
 
     func makeRequest(for mode: HistorySyncMode) throws -> CommandRequest {
+        // The hash comes from the script's output and goes back to it as an
+        // argument: it must not be read as a flag or as nothing.
+        if case .upload(let hash) = mode,
+           hash.isEmpty || hash.hasPrefix("-") || hash.contains(where: \.isWhitespace) {
+            throw HistorySyncError.unexpectedOutput(message: "")
+        }
+
         let typedPath = repoPath()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !typedPath.isEmpty else { throw HistorySyncError.notConfigured }
 
@@ -181,6 +188,10 @@ nonisolated struct HistorySyncService: Sendable {
         let result: CommandResult
         do {
             result = try await runner.run(request)
+        } catch let error as CancellationError {
+            let elapsed = String(describing: ContinuousClock.now - start)
+            Self.log.info("History sync \(name, privacy: .public) cancelled after \(elapsed, privacy: .public)")
+            throw error
         } catch let error as CommandError {
             let elapsed = String(describing: ContinuousClock.now - start)
             switch error {

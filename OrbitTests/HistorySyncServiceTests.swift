@@ -41,6 +41,15 @@ struct HistorySyncServiceTests {
         #expect(runner.requests.isEmpty)
     }
 
+    private func expectUploadRejected(hash: String) async {
+        let runner = FakeCommandRunner()
+        let service = service(runner: runner)
+        await #expect(throws: HistorySyncError.unexpectedOutput(message: "")) {
+            try await service.run(.upload(hash: hash))
+        }
+        #expect(runner.requests.isEmpty)
+    }
+
     // MARK: - Arguments
 
     @Test func previewArguments() {
@@ -139,6 +148,19 @@ struct HistorySyncServiceTests {
         await expectRejected(.uvNotFound) { service(runner: $0, executables: []) }
     }
 
+    @Test func uploadRejectsAnEmptyHash() async {
+        await expectUploadRejected(hash: "")
+    }
+
+    @Test func uploadRejectsAHashThatLooksLikeAFlag() async {
+        await expectUploadRejected(hash: "--purge")
+    }
+
+    @Test(arguments: ["abc def", "abc\n", "\tabc"])
+    func uploadRejectsAHashWithWhitespace(hash: String) async {
+        await expectUploadRejected(hash: hash)
+    }
+
     // MARK: - Result
 
     @Test(arguments: [(Int32(0), false), (Int32(2), true)])
@@ -211,6 +233,10 @@ struct HistorySyncServiceTests {
     }
 
     // MARK: - Messages
+
+    @Test func timeoutMessageNeitherAssumesACauseNorAsksToRetry() {
+        #expect(HistorySyncError.timedOut.userMessage == "El script no terminó a tiempo y Orbit lo cortó.")
+    }
 
     @Test func everyErrorHasASpanishUserMessage() {
         let errors: [HistorySyncError] = [
