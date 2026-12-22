@@ -6,6 +6,7 @@ import Testing
 /// The states of the history sync window. The service is real and the runner is
 /// a fake: nothing is launched or read.
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct HistorySyncModelTests {
 
     // MARK: - Helpers
@@ -342,6 +343,23 @@ struct HistorySyncModelTests {
         await model.waitUntilSettled()
         #expect(runner.requests.count == 2)
         #expect(refreshes == 1)
+    }
+
+    @Test func cancellationDuringUploadEndsInFailedDuringUpload() async {
+        let runner = FakeCommandRunner()
+        runner.results = [success()]
+        runner.hangingCalls = [1]
+        let model = makeModel(runner: runner)
+        model.loadPreview()
+        await model.waitUntilSettled()
+
+        model.upload()
+        await waitForRequests(2, on: runner)
+        // Nothing in the app does this; the upload may have written before stopping.
+        model.task?.cancel()
+        await model.waitUntilSettled()
+
+        #expect(model.state == .failed(.couldNotLaunch("The upload was interrupted."), duringUpload: true))
     }
 
     // MARK: - Window

@@ -18,9 +18,20 @@ import Observation
     static let uploadFailureText = "La subida no terminó bien. Puede haberse escrito una parte. "
         + "Corré la vista previa de nuevo para ver qué quedó."
 
+    /// The app's only instance, so a second window or a reopened sheet can never
+    /// start a second upload while one runs. Lazy: tests never build it.
+    static let shared = HistorySyncModel(
+        service: HistorySyncService(
+            repoPath: { UserDefaults.standard.string(forKey: HistorySyncService.repoPathDefaultsKey) },
+            exportFolder: InboxSync.shared.exporter.exportURL.deletingLastPathComponent()
+        ),
+        refreshOrbit: { InboxSync.shared.importNow() }
+    )
+
     private(set) var state: State = .idle
 
-    /// The last run started. Readable so tests can wait for one that was replaced.
+    /// The last run started. Exposed for tests only, to wait for a run that was
+    /// replaced: app code must never cancel it, as that could cut off an upload.
     @ObservationIgnored private(set) var task: Task<Void, Never>?
     /// Identifies the run whose result counts: a cancelled one can still finish later.
     @ObservationIgnored private var currentRun = 0
@@ -83,7 +94,10 @@ import Observation
             do {
                 outcome = onSuccess(try await service.run(mode))
             } catch is CancellationError {
-                outcome = .idle
+                // An interrupted upload may have written: it must stay visible.
+                outcome = duringUpload
+                    ? .failed(.couldNotLaunch("The upload was interrupted."), duringUpload: true)
+                    : .idle
             } catch {
                 let failure = error as? HistorySyncError ?? .couldNotLaunch(String(describing: error))
                 outcome = .failed(failure, duringUpload: duringUpload)
