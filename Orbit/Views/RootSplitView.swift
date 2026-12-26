@@ -24,6 +24,8 @@ struct RootSplitView: View {
     /// Sidebar visibility, owned here so the TitleBar toggle drives it (the
     /// "Toggle Sidebar" menu command, ⌃⌘S, signals through AppActions).
     @State private var sidebarVisible = true
+    /// Expanded workspaces, owned here so they survive hiding the sidebar.
+    @State private var sidebarExpansion = SidebarExpansion()
     /// Hover-revealed traffic lights: shared by the TitleBar (logo slide) and WindowConfigurator.
     @State private var chrome = TitleBarChrome()
     /// User-resizable sidebar width, persisted.
@@ -86,7 +88,7 @@ struct RootSplitView: View {
                 // panel that cannot be turned into a flat column.
                 HStack(spacing: 0) {
                     if sidebarVisible {
-                        SidebarView()
+                        SidebarView(expansion: $sidebarExpansion)
                             .frame(width: sidebarWidth)
                             .overlay(alignment: .trailing) {
                                 SidebarResizeHandle(width: $sidebarWidth)
