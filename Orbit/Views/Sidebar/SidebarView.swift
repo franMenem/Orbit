@@ -234,32 +234,35 @@ private struct SidebarSearchButton: View {
 private struct NocturneDisclosureStyle: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        configuration.isExpanded.toggle()
-                    }
-                } label: {
+            // One button for the caret and the label: clicking either toggles.
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    configuration.isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Nocturne.Neutral.n700)
                         .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
                         .frame(width: 11)
-                }
-                .buttonStyle(.plain)
 
-                // Clicking the label toggles too, same as the caret.
-                configuration.label
-                    .onTapGesture {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            configuration.isExpanded.toggle()
-                        }
-                    }
+                    configuration.label
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(DisclosureHeaderButtonStyle())
             if configuration.isExpanded {
                 configuration.content
             }
         }
+    }
+}
+
+/// Draws the header as is, with no pressed-state dimming.
+private struct DisclosureHeaderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
     }
 }
 
