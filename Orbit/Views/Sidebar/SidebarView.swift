@@ -248,7 +248,13 @@ private struct NocturneDisclosureStyle: DisclosureGroupStyle {
                 }
                 .buttonStyle(.plain)
 
+                // Clicking the label toggles too, same as the caret.
                 configuration.label
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            configuration.isExpanded.toggle()
+                        }
+                    }
             }
             if configuration.isExpanded {
                 configuration.content
