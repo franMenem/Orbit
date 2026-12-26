@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct SidebarView: View {
+    @Binding var expansion: SidebarExpansion
     @Environment(Selection.self) private var selection
     @Environment(AppActions.self) private var appActions
     @Environment(iCloudStatus.self) private var cloudStatus
@@ -86,8 +87,13 @@ struct SidebarView: View {
                 .listRowSeparator(.hidden)
 
                 ForEach(workspaces) { workspace in
+                    let id = workspace.id   // read once here, not inside the closures
                     WorkspaceRow(
                         workspace: workspace,
+                        isExpanded: Binding(
+                            get: { expansion.isExpanded(id) },
+                            set: { expansion.setExpanded($0, for: id) }
+                        ),
                         onEditProject:   { projectToEdit = $0 },
                         onDeleteProject: { projectToDelete = $0 }
                     )
@@ -150,6 +156,7 @@ struct SidebarView: View {
         context.insert(project)
         try? context.save()
         selection.selectedProject = project
+        withAnimation(.easeInOut(duration: 0.15)) { expansion.expand(workspace.id) }
     }
 
     private func deleteProject(_ project: Project) {
@@ -263,11 +270,11 @@ private enum WorkspaceEdit: Identifiable {
 
 private struct WorkspaceRow: View {
     @Bindable var workspace: Workspace
+    @Binding var isExpanded: Bool
     let onEditProject: (Project) -> Void
     let onDeleteProject: (Project) -> Void
     @Environment(\.modelContext) private var context
     @Environment(Selection.self) private var selection
-    @State private var isExpanded = true
     @State private var editing: WorkspaceEdit? = nil
     @State private var editText = ""
     @State private var showColorPicker = false
