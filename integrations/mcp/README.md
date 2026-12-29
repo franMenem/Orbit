@@ -33,8 +33,8 @@ Replace `<absolute path to integrations/mcp>` with the real path of this folder 
 | `list_projects(workspace=None)` | Returns the distinct project names (as written in Orbit, case-sensitive: `QA` and `qa` can both appear), sorted, read from `structure.json` (so projects with no issues show up). With `workspace` (case/spaces-insensitive) only that workspace's projects; errors if it does not exist. Read-only. |
 | `list_workspaces` | Returns the workspace names, in Orbit's order (from `structure.json`); errors if there are none. Read-only. |
 | `create_issue(issue)` | Leaves an order to create an issue; `workspace` and `project` are required and must exist together (the project has to exist in that workspace). Returns the order with its `id`. |
-| `update_issue(code, changes)` | Leaves an order to change only the fields given; errors if the code is missing or there are no changes. To move it, send `project` AND `workspace`. Only `due_date` may be `null` (it clears the date); `project`/`workspace` sent as `null` count as "not sent"; `null` in any other field is an error naming the field. A whitespace-only `title` is rejected. |
-| `delete_issue(code)` | Leaves an order to delete an issue; errors if the code does not exist. |
+| `update_issue(code, changes, workspace=None, project=None)` | Leaves an order to change only the fields given; errors if no issue matches, the code is ambiguous or there are no changes. The top-level `workspace` / `project` say which issue; to move it, send `project` AND `workspace` inside `changes`. Only `due_date` may be `null` (it clears the date); `project`/`workspace` sent as `null` count as "not sent"; `null` in any other field is an error naming the field. A whitespace-only `title` is rejected. |
+| `delete_issue(code, workspace=None, project=None)` | Leaves an order to delete an issue; errors if no issue matches or the code is ambiguous. |
 | `add_comment(code, text, workspace=None, project=None)` | Leaves an order to add a comment to an issue (text stripped); errors if no issue matches, the code is ambiguous, a deletion of that code is still pending, or the text is blank or has a null character. See [Comments](#comments). |
 | `create_project(name, workspace, details="")` | Leaves an order to create a project in an existing workspace; errors if the name is empty or the workspace already has it (case-insensitive; the error names the workspace and the existing project). |
 | `update_project(project, workspace, name=None, details=None, move_to_workspace=None)` | Renames, changes the description and/or moves a project; errors if there is nothing to change or the final workspace already has that name. |
@@ -57,7 +57,7 @@ A client note:
 
 The most recent `[client]` comment is the one that counts. Comments cannot be edited or deleted through the MCP server or the API: to correct a note add a newer one, to withdraw it add `[client]` with no other text.
 
-Issue codes can repeat in different workspaces or projects, so `get_issue` and `add_comment` take an optional `workspace` / `project` and refuse an ambiguous code. `update_issue` and `delete_issue` do not: with a repeated code Orbit rejects their order.
+Issue codes can repeat in different workspaces or projects, so `get_issue`, `add_comment`, `update_issue` and `delete_issue` take an optional `workspace` / `project` and refuse an ambiguous code. Only when the code repeats, the update and delete orders also name the issue's workspace and project (`issue_workspace` / `issue_project` in an update, where `workspace` / `project` mean the destination of a move). So for a repeated code, one sent right after a move or a rename is rejected by Orbit: wait until `get_issue` shows the change. An Orbit app built before those keys ignores them and rejects an update or delete on a repeated code.
 
 ## Design decisions
 

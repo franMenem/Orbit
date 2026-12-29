@@ -72,7 +72,7 @@ from pydantic import ValidationError
 from orbit_api.models import IssuePriority, IssueStatus, NewIssue
 
 env = testkit.Env()
-client = TestClient(orbit_api.main.app)
+client = TestClient(orbit_api.main.app, base_url="http://localhost")
 
 
 def new_inbox_dir():

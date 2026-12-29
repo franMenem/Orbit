@@ -157,10 +157,16 @@ final class InboxImporter {
         let project: String?
         /// Qualifies `project` (the target project's workspace); only valid with `project`.
         let workspace: String?
+        /// Which issue the order is for, when several share `code`. Unlike
+        /// `workspace` / `project`, they say where the issue is now.
+        let issueWorkspace: String?
+        let issueProject: String?
 
         enum CodingKeys: String, CodingKey {
             case code, title, details, solution, status, priority, labels, project, workspace
             case dueDate = "due_date"
+            case issueWorkspace = "issue_workspace"
+            case issueProject = "issue_project"
         }
 
         init(from decoder: Decoder) throws {
@@ -174,6 +180,8 @@ final class InboxImporter {
             labels = try c.decodeIfPresent([String].self, forKey: .labels)
             project = try c.decodeIfPresent(String.self, forKey: .project)
             workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
+            issueWorkspace = try c.decodeIfPresent(String.self, forKey: .issueWorkspace)
+            issueProject = try c.decodeIfPresent(String.self, forKey: .issueProject)
             if c.contains(.dueDate) {
                 dueDate = try c.decodeNil(forKey: .dueDate) ? .clear : .set(try c.decode(String.self, forKey: .dueDate))
             } else {
@@ -182,8 +190,12 @@ final class InboxImporter {
         }
     }
 
+    /// Shape of a `delete` JSON. `workspace` / `project` tell apart issues that
+    /// share a code.
     struct DeletePayload: Decodable {
         let code: String
+        let workspace: String?
+        let project: String?
     }
 
     /// Shape of an `add_comment` JSON. `id` becomes the comment's id (idempotency);
@@ -404,7 +416,8 @@ final class InboxImporter {
     // MARK: - update
 
     private func update(_ p: UpdatePayload, in context: ModelContext) throws -> Outcome {
-        let issue = try findIssue(code: p.code, in: context)
+        let issue = try findIssue(code: p.code, workspace: p.issueWorkspace,
+                                  project: p.issueProject, in: context)
 
         // Validate everything BEFORE mutating anything.
         let title = try p.title.map { raw -> String in
@@ -502,7 +515,7 @@ final class InboxImporter {
     /// references are released (deleteRule .nullify) and the issue is deleted;
     /// attachments and comments are deleted by cascade.
     private func delete(_ p: DeletePayload, in context: ModelContext) throws -> Outcome {
-        let issue = try findIssue(code: p.code, in: context)
+        let issue = try findIssue(code: p.code, workspace: p.workspace, project: p.project, in: context)
         willDeleteIssue?(issue)
         unlinkAllLabels(of: issue)
         context.delete(issue)

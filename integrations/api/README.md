@@ -19,6 +19,14 @@ uv run fastapi dev orbit_api/main.py
 
 Interactive docs are at `http://127.0.0.1:8000/docs`.
 
+## Local only, no authentication
+
+The API is meant for this machine only and has **no authentication**: whoever can reach it can read, create, change and delete issues. Keep it bound to `127.0.0.1` (the default).
+
+It also answers only requests addressed to `localhost` or `127.0.0.1` (any port). Any other `Host`, including `[::1]`, gets a 400 `Invalid host header`. This stops DNS rebinding, where a web page points its own host name at `127.0.0.1` to reach the API from the browser. It is not authentication: any program on this machine can still call it.
+
+Add authentication **before** running it with `--host 0.0.0.0`, exposing it through a tunnel or hosting it in the cloud.
+
 ## Endpoints
 
 | Method | Path | Description |
@@ -27,15 +35,15 @@ Interactive docs are at `http://127.0.0.1:8000/docs`.
 | `GET` | `/issues` | List all issues, with their `comments`, from the latest Orbit export |
 | `GET` | `/issues/pendientes` | List orders in the inbox that Orbit has not applied yet |
 | `GET` | `/issues/{code}` | Get one issue, with its `comments`, by code (e.g. `ORB-1`, case-insensitive); optional `?workspace=&project=`. 404 if missing, 409 if the code is ambiguous |
-| `PATCH` | `/issues/{code}` | Request an update; only the fields sent change (responds 202) |
-| `DELETE` | `/issues/{code}` | Request a deletion (responds 202) |
+| `PATCH` | `/issues/{code}` | Request an update; only the fields sent change; optional `?workspace=&project=` say which issue (responds 202; 404 if no issue matches, 409 if the code is ambiguous) |
+| `DELETE` | `/issues/{code}` | Request a deletion; optional `?workspace=&project=` (responds 202; 404 if no issue matches, 409 if the code is ambiguous) |
 | `POST` | `/issues/{code}/comments` | Request a new comment, body `{"text": "...", "workspace": null, "project": null}` (responds 202; 404 if no issue matches, 409 if the code is ambiguous or a deletion of it is pending, 422 if the text is empty, blank or has a null character) |
 
 A new issue requires `workspace` and `project` in the body (a missing `workspace` is a 422). The HTTP API does not check that the project exists in that workspace; the MCP tools do. Orbit no longer creates unknown projects on its own, so create the project first. The API only handles issues: projects and workspaces are managed through the MCP tools.
 
 `comments` is a list of `{id, text, created_at}`, oldest first, and `[]` when the export predates comments.
 
-Issue codes can repeat in different workspaces or projects. A 409 carries `detail.message` and `detail.options`, the `{workspace, project}` pairs to choose from. An issue those filters cannot single out (no workspace, or the same pair as another one) is not listed: comment on it from Orbit; `options` is empty when none can be picked. The comment `POST` also answers 409 (with empty `options`) while a deletion of that code waits in the inbox, because Orbit reuses codes: try again once Orbit has applied it. `PATCH` and `DELETE` do not take these filters: with a repeated code Orbit rejects their order.
+Issue codes can repeat in different workspaces or projects. A 409 carries `detail.message` and `detail.options`, the `{workspace, project, title}` choices. An issue those filters cannot single out (no workspace, or the same pair as another one) is not listed: handle it from Orbit; `options` is empty when none can be picked. The comment `POST` also answers 409 (with empty `options`) while a deletion of that code waits in the inbox, because Orbit reuses codes: try again once Orbit has applied it. `GET`, `PATCH` and `DELETE` take these filters as query parameters; the comment `POST` takes them in the body. In a `PATCH`, the body's `workspace` / `project` are where to move the issue, not which one it is. Only when the code repeats, the update and delete orders name the issue's workspace and project (`issue_workspace` / `issue_project` in an update). So for a repeated code, one sent right after a move or a rename is rejected by Orbit: wait until a `GET` shows the change.
 
 ### Client notes
 
@@ -72,7 +80,8 @@ for f in test_*.py; do uv run python "$f"; done
 | `test_inbox.py` | `save_new_issue`: atomic write (`.tmp` then rename), folder creation, no leftovers; `get_pending_orders` ignores `Failed/` and `.tmp`; exact code lookup; `find_issue` (NFC, blank code, which choices an ambiguous code offers); enum values |
 | `test_api_create.py` | `POST /issues`, validation errors (missing `project`/`workspace`, whitespace-only title), `GET /issues/pendientes` |
 | `test_api_read.py` | `GET /issues` and `GET /issues/{code}` against the fixture export (prefix and substring codes give 404) |
-| `test_api_update_delete.py` | `PATCH`, `DELETE` and comment `POST` commands, 404/422 paths |
+| `test_api_update_delete.py` | `PATCH`, `DELETE` and comment `POST` commands, 404/409/422 paths |
+| `test_api_host.py` | only `localhost` / `127.0.0.1` are answered; another `Host` gets a 400 on reads and on every writing route, and nothing is written |
 | `test_new_issue_cli.py` | the CLI, including exit codes (missing `--project`/`--workspace`, bad `--due`/`--priority`, whitespace title), `--inbox` being honoured and its default |
 
 All of them are hermetic: they point `main.INBOX` / `main.EXPORT` at a temp inbox and a fixture export (`TST-n` codes), patch the "real" constants in `orbit_api.inbox` at a trap folder that must stay empty, and run under the write guard from `../testkit/orbit_testkit.py`, which aborts any write under `~/Library/Application Support/Orbit`.

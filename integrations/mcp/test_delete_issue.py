@@ -24,9 +24,8 @@ tool = next(
     (t for t in asyncio.run(server.mcp.list_tools()) if t.name == "delete_issue"), None
 )
 assert tool is not None, "the @mcp.tool() is missing on delete_issue"
-assert set(tool.input_schema["properties"]) == {"code"}, (
-    "Claude should only see the 'code' parameter"
-)
+assert set(tool.input_schema["properties"]) == {"code", "workspace", "project"}
+assert set(tool.input_schema["required"]) == {"code"}
 doc = (server.delete_issue.__doc__ or "").lower()
 assert "list_issues" in doc, "the docstring has to say where to get the code"
 assert "confirm" in doc, (
@@ -47,11 +46,15 @@ _description = next(
     if t.name == "delete_issue"
 )
 for _phrase in (
-    "does not accept workspace or project",
-    "code is ambiguous, do not call this tool",
+    "workspace (and project)",
+    "nothing was deleted",
+    "ask the user which issue they mean",
+    "When the code repeats, right after moving the issue",
+    "wait until get_issue shows the change",
     "from Orbit",
 ):
     assert _phrase in _description, f"delete_issue does not say {_phrase!r}"
+assert "do not call this tool" not in _description
 
 with env:
     env.point_mcp(inbox, server)  # real-inbox constant -> trap, INBOX_DIR -> temp
@@ -125,5 +128,47 @@ with env:
         else:
             raise AssertionError(f"delete_issue({args}) should have raised ToolError")
         assert not list(tmp.iterdir()), f"{args}: it must not write anything"
+    assert env.trap_entries() == []
+
+    # The same code in two workspaces.
+    env.export.write_text(
+        json.dumps(testkit.fixture_issues_with_repeated_codes()), encoding="utf-8"
+    )
+
+    def error_of(code, **kwargs):
+        try:
+            server.delete_issue(code, **kwargs)
+        except ToolError as e:
+            assert not list(tmp.iterdir()), "an error must not write anything"
+            return str(e)
+        raise AssertionError(f"delete_issue({code!r}, {kwargs}) should have raised")
+
+    message = error_of("tst-1")
+    assert 'workspace "Kleva", project "Alpha" (title "Fixture TST-1")' in message
+    assert 'workspace "personal", project "Roadmap" (title "Twin")' in message
+    assert "inside the same project" in error_of("TST-2")
+    assert 'does not exist in workspace "Solo"' in error_of("TST-1", workspace="Solo")
+
+    asyncio.run(
+        server.mcp.call_tool("delete_issue", {"code": "tst-1", "workspace": "PERSONAL "})
+    )
+    [order] = orders(tmp)
+    assert order == {
+        "id": order["id"],
+        "action": "delete",
+        "code": "TST-1",
+        "workspace": "personal",
+        "project": "Roadmap",
+    }
+    for f in tmp.iterdir():
+        f.unlink()
+
+    # A unique code: only the code travels, even if the caller says where it is.
+    server.delete_issue("tst-3", workspace="kleva", project="alpha")
+    [order] = orders(tmp)
+    assert order == {"id": order["id"], "action": "delete", "code": "TST-3"}
+    for f in tmp.iterdir():
+        f.unlink()
+    assert "does not exist" in error_of("TST-3", workspace="personal")
     assert env.trap_entries() == []
 print("Tool delete_issue OK")
