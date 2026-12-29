@@ -38,7 +38,7 @@ from fastapi.testclient import TestClient
 from orbit_api import inbox, main
 
 env = testkit.Env()
-client = TestClient(main.app)
+client = TestClient(main.app, base_url="http://localhost")
 
 # The fixture export (see testkit/orbit_testkit.py): TST-n codes, TST-10 listed
 # before TST-1, all statuses/priorities, >10 projects.
@@ -156,8 +156,8 @@ def test_repeated_code_gives_409_until_qualified():
     response = client.get("/issues/tst-1")
     assert response.status_code == 409
     assert response.json()["detail"]["options"] == [
-        {"workspace": "Kleva", "project": "Alpha"},
-        {"workspace": "personal", "project": "Roadmap"},
+        {"workspace": "Kleva", "project": "Alpha", "title": "Fixture TST-1"},
+        {"workspace": "personal", "project": "Roadmap", "title": "Twin"},
     ]
     response = client.get("/issues/tst-1", params={"workspace": "PERSONAL "})
     assert response.status_code == 200

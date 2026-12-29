@@ -17,7 +17,11 @@ files inside ~/Library/Application Support/Orbit/:
 
 Kinds of orders left in the inbox:
   - create: the dict of a new issue.
-  - update / delete: {"action": "update" | "delete", "code": ...}.
+  - update: {"action": "update", "code": ...} plus the fields to change.
+    "workspace" and "project" are where to move it. Only if the code repeats,
+    "issue_workspace" and "issue_project" say which issue it is.
+  - delete: {"action": "delete", "code": ...}, plus "workspace" and "project"
+    only if the code repeats.
   - add_comment: {"action": "add_comment", "code": ..., "text": ...}, plus
     "workspace" and "project" when the issue has them.
 
@@ -122,21 +126,6 @@ def get_pending_orders(inbox_dir) -> list:
     return pending_orders
 
 
-def get_issue(export_file, code):
-    """Look up an issue by its code in Orbit's export.
-
-    - export_file: Path of `Export/issues.json`.
-    - code: code to look for (e.g. "ORB-1"); case-insensitive.
-    Returns the issue dict or None if it does not exist.
-    """
-    for ticket in get_all_issues(export_file):
-        # .lower() on both sides: in the URL someone may type "orb-1" even
-        # though Orbit stores it as "ORB-1".
-        if ticket["code"].lower() == code.lower():
-            return ticket
-    return None
-
-
 def _normalize(value):
     """NFC, trimmed and lowercased, as Orbit compares codes and names (Swift
     treats composed and decomposed accents as the same text)."""
@@ -159,9 +148,9 @@ def _matching(issues, **filters):
 class AmbiguousCode(Exception):
     """More than one issue matches a code (codes can repeat across projects).
 
-    `options` lists the {"workspace", "project"} pairs that each pick exactly
-    one of the matches. An issue without a workspace, or whose pair also
-    matches another one, is not offered: only Orbit can reach it.
+    `options` lists a {"workspace", "project", "title"} for each match that its
+    workspace / project pair picks exactly. An issue without a workspace, or
+    whose pair also matches another one, is not offered: only Orbit can reach it.
     """
 
     def __init__(self, code, matches):
@@ -170,7 +159,13 @@ class AmbiguousCode(Exception):
             workspace, project = issue.get("workspace", ""), issue.get("project", "")
             picked = _matching(matches, workspace=workspace, project=project)
             if _normalize(workspace) and len(picked) == 1:
-                self.options.append({"workspace": workspace, "project": project})
+                self.options.append(
+                    {
+                        "workspace": workspace,
+                        "project": project,
+                        "title": issue.get("title", ""),
+                    }
+                )
 
         pairs = {
             (_normalize(i.get("workspace")), _normalize(i.get("project")))
@@ -178,7 +173,8 @@ class AmbiguousCode(Exception):
         }
         if self.options:
             choices = "; ".join(
-                f'workspace "{o["workspace"]}", project "{o["project"]}"'
+                f'workspace "{o["workspace"]}", project "{o["project"]}" '
+                f'(title "{o["title"]}")'
                 for o in self.options
             )
             message = (
@@ -188,19 +184,19 @@ class AmbiguousCode(Exception):
             if len(self.options) < len(matches):
                 message += (
                     ". Any other issue with this code cannot be picked that way: "
-                    "comment on it from Orbit"
+                    "handle it from Orbit"
                 )
         elif len(pairs) == 1 and all(next(iter(pairs))):
             message = (
                 f"Code {code} is repeated inside the same project "
                 f'(workspace "{matches[0]["workspace"]}", '
-                f'project "{matches[0]["project"]}"). Comment on it from Orbit, '
+                f'project "{matches[0]["project"]}"). Do it from Orbit, '
                 "or recreate one of the two issues"
             )
         else:
             message = (
                 f"Code {code} is repeated and workspace / project cannot tell "
-                "those issues apart. Comment on it from Orbit"
+                "those issues apart. Do it from Orbit"
             )
         super().__init__(message)
 
@@ -240,58 +236,95 @@ def _has_pending_delete(code, inbox_dir):
     return False
 
 
-def find_issue(export_file, code, workspace=None, project=None):
-    """Like get_issue, but never picks one of several issues with the same code.
-
-    - workspace, project: optional filters; empty is the same as not sent.
-      Like the code, they are compared in NFC, trimmed and case-insensitive.
-    Returns the issue dict, or None if nothing matches or the code is blank.
-    Raises AmbiguousCode if more than one issue matches.
-    """
+def _pick(issues, code, workspace, project):
+    """find_issue over a list of issues already read."""
     # A blank code would otherwise not filter at all.
     if not _normalize(code):
         return None
-    matches = _matching(
-        get_all_issues(export_file), code=code, workspace=workspace, project=project
-    )
+    matches = _matching(issues, code=code, workspace=workspace, project=project)
     if len(matches) > 1:
         raise AmbiguousCode(matches[0]["code"], matches)
     return matches[0] if matches else None
 
 
-def update_issue(code, changes, export_file, inbox_dir):
+def find_issue(export_file, code, workspace=None, project=None):
+    """Look up an issue by code in Orbit's export. Codes can repeat, and it never
+    picks one of several.
+
+    - export_file: Path of `Export/issues.json`.
+    - code: code to look for (e.g. "ORB-1").
+    - workspace, project: optional filters; empty is the same as not sent.
+      Like the code, they are compared in NFC, trimmed and case-insensitive.
+    Returns the issue dict, or None if nothing matches or the code is blank.
+    Raises AmbiguousCode if more than one issue matches.
+    """
+    return _pick(get_all_issues(export_file), code, workspace, project)
+
+
+def _identity(issues, ticket, workspace_key, project_key):
+    """The keys of an update / delete order that say which issue it is for.
+
+    Empty when no other issue in the export has the code: the code is enough,
+    and it still holds after a move or a rename that Orbit has not exported
+    yet. (If a twin appears first, Orbit rejects the order as ambiguous.) When
+    the code repeats, the names go as Orbit has them; a name the issue does
+    not have is left out.
+    """
+    if len(_matching(issues, code=ticket["code"])) < 2:
+        return {}
+    names = ((workspace_key, "workspace"), (project_key, "project"))
+    return {key: ticket[field] for key, field in names if ticket.get(field)}
+
+
+def update_issue(code, changes, export_file, inbox_dir, workspace=None, project=None):
     """Leave in the inbox the order to update an issue that already exists in Orbit.
 
     - code: issue code (e.g. "orb-1").
     - changes: dict with only the fields to change.
     - export_file: Path of `Export/issues.json`, to check that the issue exists.
     - inbox_dir: Path of the inbox folder.
-    Returns the order written (with "id") or None if the code does not exist
-    (nothing is written).
+    - workspace, project: optional, to tell apart issues with the same code.
+      They say which issue; `changes` may carry its own "workspace" and
+      "project", which are where to move it.
+    Returns the order written (with "id") or None if no issue matches. Raises
+    AmbiguousCode if several do. In both cases nothing is written.
     """
-    ticket = get_issue(export_file, code)
+    issues = get_all_issues(export_file)
+    ticket = _pick(issues, code, workspace, project)
     if ticket is None:
         return None
     # We use ticket["code"] and not the `code` received: Orbit looks issues up
     # by the exact code it has ("ORB-1"), even if the URL says "orb-1".
-    order = {"action": "update", "code": ticket["code"], **changes}
+    order = {
+        "action": "update",
+        "code": ticket["code"],
+        **changes,
+        # Not "workspace" / "project": in an update those mean the destination.
+        **_identity(issues, ticket, "issue_workspace", "issue_project"),
+    }
     return write_to_inbox(order, inbox_dir)
 
 
-def delete_issue(code, export_file, inbox_dir):
+def delete_issue(code, export_file, inbox_dir, workspace=None, project=None):
     """Leave in the inbox the order to delete an issue that exists in Orbit.
 
     - code: issue code (case-insensitive).
     - export_file: Path of `Export/issues.json`, to check that the issue exists.
     - inbox_dir: Path of the inbox folder.
-    Returns the order written (with "id") or None if the code does not exist
-    (nothing is written).
+    - workspace, project: optional, to tell apart issues with the same code.
+    Returns the order written (with "id") or None if no issue matches. Raises
+    AmbiguousCode if several do. In both cases nothing is written.
     """
-    ticket = get_issue(export_file, code)
+    issues = get_all_issues(export_file)
+    ticket = _pick(issues, code, workspace, project)
     if ticket is None:
         return None
     # Same reason as in update_issue: we send the code as Orbit has it.
-    order = {"action": "delete", "code": ticket["code"]}
+    order = {
+        "action": "delete",
+        "code": ticket["code"],
+        **_identity(issues, ticket, "workspace", "project"),
+    }
     return write_to_inbox(order, inbox_dir)
 
 

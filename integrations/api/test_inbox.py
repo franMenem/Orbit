@@ -192,12 +192,12 @@ def test_get_pending_orders_reads_only_top_level_json():
     assert inbox.get_pending_orders(inbox_dir / "missing") == []
 
 
-def test_get_issue_matches_the_exact_code_only():
+def test_find_issue_matches_the_exact_code_only():
     for code in testkit.FIXTURE_CODES:
-        assert inbox.get_issue(env.export, code)["code"] == code
-        assert inbox.get_issue(env.export, code.lower())["code"] == code
+        assert inbox.find_issue(env.export, code)["code"] == code
+        assert inbox.find_issue(env.export, code.lower())["code"] == code
     for bad in testkit.UNKNOWN_CODES:
-        assert inbox.get_issue(env.export, bad) is None, f"{bad!r} must not match"
+        assert inbox.find_issue(env.export, bad) is None, f"{bad!r} must not match"
 
 
 def export_of(*rows):
@@ -238,7 +238,7 @@ def ambiguity(export, code, **filters):
 def test_ambiguous_code_only_offers_what_the_filters_can_pick():
     # One of the two has no workspace: it cannot be picked.
     error = ambiguity(export_of(("ACM-1", "Acme Labs", "Portal"), ("ACM-1", "", "")), "ACM-1")
-    assert error.options == [{"workspace": "Acme Labs", "project": "Portal"}]
+    assert error.options == [{"workspace": "Acme Labs", "project": "Portal", "title": ""}]
     assert "from Orbit" in str(error) and 'workspace ""' not in str(error)
     # A pair shared by two issues does not tell them apart.
     export = export_of(
@@ -247,15 +247,115 @@ def test_ambiguous_code_only_offers_what_the_filters_can_pick():
         ("ACM-1", "Globex", "Intranet"),
     )
     error = ambiguity(export, "ACM-1")
-    assert error.options == [{"workspace": "Globex", "project": "Intranet"}]
+    assert error.options == [{"workspace": "Globex", "project": "Intranet", "title": ""}]
     assert "from Orbit" in str(error)
     # Without project the filter is the workspace alone, which matches both.
     error = ambiguity(export_of(("ACM-1", "Globex", ""), ("ACM-1", "Globex", "Intranet")), "ACM-1")
-    assert error.options == [{"workspace": "Globex", "project": "Intranet"}]
+    assert error.options == [{"workspace": "Globex", "project": "Intranet", "title": ""}]
     # None can be picked.
     error = ambiguity(export_of(("ACM-1", "", ""), ("ACM-1", "", "")), "ACM-1")
     assert error.options == []
     assert "from Orbit" in str(error) and "Call again" not in str(error)
+
+
+def repeated_export():
+    path = env.new_dir() / "issues.json"
+    path.write_text(
+        json.dumps(testkit.fixture_issues_with_repeated_codes()), encoding="utf-8"
+    )
+    return path
+
+
+def test_ambiguous_code_shows_each_choice_with_its_title():
+    error = ambiguity(repeated_export(), "tst-1")
+    assert error.options == [
+        {"workspace": "Kleva", "project": "Alpha", "title": "Fixture TST-1"},
+        {"workspace": "personal", "project": "Roadmap", "title": "Twin"},
+    ]
+    assert 'workspace "personal", project "Roadmap" (title "Twin")' in str(error)
+    assert "omment on it" not in str(error), "the message is not only for comments"
+
+
+def test_update_and_delete_orders_name_the_issue_of_a_repeated_code():
+    inbox_dir = new_inbox_dir()
+    order = inbox.update_issue(
+        "tst-1", {"status": "done"}, repeated_export(), inbox_dir, workspace="PERSONAL"
+    )
+    assert order == {
+        "id": order["id"],
+        "action": "update",
+        "code": "TST-1",
+        "status": "done",
+        "issue_workspace": "personal",
+        "issue_project": "Roadmap",
+    }
+    order = inbox.delete_issue("TST-1", repeated_export(), inbox_dir, project="alpha")
+    assert order == {
+        "id": order["id"],
+        "action": "delete",
+        "code": "TST-1",
+        "workspace": "Kleva",
+        "project": "Alpha",
+    }
+
+
+def test_update_and_delete_orders_of_a_unique_code_carry_only_the_code():
+    inbox_dir = new_inbox_dir()
+    export = repeated_export()  # TST-3 (Kleva / Alpha) is not repeated in it
+    for filters in ({}, {"workspace": " kleva ", "project": "ALPHA"}):
+        order = inbox.update_issue(
+            "tst-3", {"status": "done"}, export, inbox_dir, **filters
+        )
+        assert order == {
+            "id": order["id"],
+            "action": "update",
+            "code": "TST-3",
+            "status": "done",
+        }, filters
+        order = inbox.delete_issue("TST-3", export, inbox_dir, **filters)
+        assert order == {"id": order["id"], "action": "delete", "code": "TST-3"}
+    written = len(list(inbox_dir.iterdir()))
+    # The filters are still checked.
+    assert inbox.delete_issue("TST-3", export, inbox_dir, workspace="personal") is None
+    assert len(list(inbox_dir.iterdir())) == written
+
+
+def test_a_code_repeats_as_find_issue_compares_it():
+    export = export_of(
+        ("ACM-1", "Acme Labs", "Portal"), (" acm-1 ", "Globex", "Intranet")
+    )
+    order = inbox.delete_issue("acm-1", export, new_inbox_dir(), workspace="Globex")
+    assert (order["workspace"], order["project"]) == ("Globex", "Intranet")
+
+
+def test_a_move_keeps_the_issue_and_the_destination_apart():
+    order = inbox.update_issue(
+        "TST-1",
+        {"workspace": "Side Projects", "project": "Orbit"},
+        repeated_export(),
+        new_inbox_dir(),
+        workspace="personal",
+    )
+    assert (order["issue_workspace"], order["issue_project"]) == ("personal", "Roadmap")
+    assert (order["workspace"], order["project"]) == ("Side Projects", "Orbit")
+
+
+def test_update_and_delete_never_pick_one_of_several():
+    inbox_dir = new_inbox_dir()
+    export = repeated_export()
+    for call in (
+        lambda: inbox.update_issue("TST-1", {"status": "done"}, export, inbox_dir),
+        lambda: inbox.delete_issue("TST-1", export, inbox_dir),
+        lambda: inbox.delete_issue("TST-2", export, inbox_dir, "personal", "alpha"),
+    ):
+        try:
+            call()
+        except inbox.AmbiguousCode:
+            pass
+        else:
+            raise AssertionError("an ambiguous code must raise")
+    assert inbox.delete_issue("TST-1", export, inbox_dir, workspace="Solo") is None
+    assert list(inbox_dir.iterdir()) == [], "nothing may be written"
 
 
 if __name__ == "__main__":
@@ -269,8 +369,14 @@ if __name__ == "__main__":
         test_enum_values_match_orbit_swift()
         test_issue_with_every_status_and_priority_is_written_exactly()
         test_get_pending_orders_reads_only_top_level_json()
-        test_get_issue_matches_the_exact_code_only()
+        test_find_issue_matches_the_exact_code_only()
         test_find_issue_compares_in_nfc()
         test_find_issue_with_a_blank_code_matches_nothing()
         test_ambiguous_code_only_offers_what_the_filters_can_pick()
+        test_ambiguous_code_shows_each_choice_with_its_title()
+        test_update_and_delete_orders_name_the_issue_of_a_repeated_code()
+        test_update_and_delete_orders_of_a_unique_code_carry_only_the_code()
+        test_a_code_repeats_as_find_issue_compares_it()
+        test_a_move_keeps_the_issue_and_the_destination_apart()
+        test_update_and_delete_never_pick_one_of_several()
     print("inbox.py OK. Now run the other API tests too.")

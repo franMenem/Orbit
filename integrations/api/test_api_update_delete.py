@@ -27,12 +27,17 @@ main.py
       * Empty body ({}): 422 and nothing is written.
       * Writes to the inbox: {"action": "update", "code": <Orbit's code>,
         ...the fields} and answers 202 with that (including the "id").
+      * ?workspace= and ?project= say which issue when the code repeats (the
+        same names in the body are where to move it). Only then the command
+        also has "issue_workspace" and "issue_project". Ambiguous: 409.
       * <Orbit's code> = the one the issue has in the export ("ORB-1"), even
         if the URL says "orb-1".
   - DELETE /issues/{code}
       * If the code is not in the export: 404 and nothing is written.
       * Writes {"action": "delete", "code": <Orbit's code>} and answers 202
         with that (including the "id").
+      * ?workspace= and ?project= as in PATCH; only for a repeated code the
+        command has "workspace" and "project". Ambiguous: 409.
 """
 
 import json
@@ -49,7 +54,7 @@ from orbit_api import inbox, main
 from orbit_api.models import IssuePriority, IssueStatus
 
 env = testkit.Env()
-client = TestClient(main.app)
+client = TestClient(main.app, base_url="http://localhost")
 
 
 def prepare():
@@ -304,8 +309,8 @@ def test_post_comment_ambiguous_code_gives_409_and_writes_nothing():
         response = client.post("/issues/tst-1/comments", json={"text": "x", **body})
         assert response.status_code == 409, body
         assert response.json()["detail"]["options"] == [
-            {"workspace": "Kleva", "project": "Alpha"},
-            {"workspace": "personal", "project": "Roadmap"},
+            {"workspace": "Kleva", "project": "Alpha", "title": "Fixture TST-1"},
+            {"workspace": "personal", "project": "Roadmap", "title": "Twin"},
         ]
     for body in ({}, {"workspace": "personal", "project": "alpha"}):
         response = client.post("/issues/TST-2/comments", json={"text": "x", **body})
@@ -394,6 +399,65 @@ def test_post_comment_survives_a_file_that_disappears():
         Path.read_text = read_text
 
 
+def test_patch_and_delete_on_an_ambiguous_code_give_409_and_write_nothing():
+    use_repeated_codes()
+    for params in ({}, {"workspace": " ", "project": ""}):
+        for response in (
+            client.patch("/issues/tst-1", params=params, json={"status": "done"}),
+            client.delete("/issues/tst-1", params=params),
+        ):
+            assert response.status_code == 409, params
+            assert response.json()["detail"]["options"] == [
+                {"workspace": "Kleva", "project": "Alpha", "title": "Fixture TST-1"},
+                {"workspace": "personal", "project": "Roadmap", "title": "Twin"},
+            ]
+    # A move destination in the body does not say which issue is meant.
+    response = client.patch(
+        "/issues/TST-1", json={"workspace": "personal", "project": "Roadmap"}
+    )
+    assert response.status_code == 409
+    # Repeated inside one project: no filter can help.
+    response = client.delete("/issues/TST-2?workspace=personal&project=alpha")
+    assert response.status_code == 409
+    assert response.json()["detail"]["options"] == []
+    assert files_in_inbox() == []
+
+
+def test_patch_and_delete_with_query_filters():
+    use_repeated_codes()
+    order = client.patch(
+        "/issues/tst-1?workspace=%20Personal%20",
+        json={"workspace": "Side Projects", "project": "Orbit"},
+    ).json()
+    assert (order["issue_workspace"], order["issue_project"]) == ("personal", "Roadmap")
+    assert (order["workspace"], order["project"]) == ("Side Projects", "Orbit")
+    assert read_command(order) == order
+    response = client.delete("/issues/TST-1?project=alpha")
+    assert response.status_code == 202
+    order = response.json()
+    assert (order["workspace"], order["project"]) == ("Kleva", "Alpha")
+    assert read_command(order) == order
+    assert client.delete("/issues/TST-1?workspace=Solo").status_code == 404
+    assert len(files_in_inbox()) == 2
+
+
+def test_patch_and_delete_on_a_unique_code_send_only_the_code():
+    use_repeated_codes()  # TST-3 (Kleva / Alpha) is not repeated in it
+    for query in ("", "?workspace=kleva&project=alpha"):
+        order = client.patch(f"/issues/tst-3{query}", json={"status": "done"}).json()
+        assert order == {
+            "id": order["id"],
+            "action": "update",
+            "code": "TST-3",
+            "status": "done",
+        }, query
+        order = client.delete(f"/issues/tst-3{query}").json()
+        assert order == {"id": order["id"], "action": "delete", "code": "TST-3"}, query
+    written = files_in_inbox()
+    assert client.delete("/issues/TST-3?workspace=personal").status_code == 404
+    assert files_in_inbox() == written
+
+
 def test_post_invisible_or_null_comment_gives_422():
     use_one_issue()
     for text in ("\u200b", " \u200b\n\u200b ", "a\x00b", "\x00"):
@@ -443,5 +507,8 @@ if __name__ == "__main__":
         test_post_comment_survives_a_file_that_disappears()
         test_post_invisible_or_null_comment_gives_422()
         test_client_note_words_are_documented()
+        test_patch_and_delete_on_an_ambiguous_code_give_409_and_write_nothing()
+        test_patch_and_delete_with_query_filters()
+        test_patch_and_delete_on_a_unique_code_send_only_the_code()
         print("Orbit API update/delete tests complete")
     print("test_api_update_delete OK")

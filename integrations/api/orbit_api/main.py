@@ -21,6 +21,7 @@ temporary folders so they never write to the real inbox.
 """
 
 from fastapi import FastAPI, HTTPException, status
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from .inbox import (
     EXPORT,
@@ -38,6 +39,10 @@ from .inbox import (
 from .models import IssueUpdate, NewComment, NewIssue
 
 app = FastAPI()
+# The API has no authentication: answer only requests addressed to this machine,
+# so a web page cannot reach it by pointing its own host name at 127.0.0.1
+# (DNS rebinding). Any other Host gets a 400 before reaching a route.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
 def _with_comments(issue):
@@ -92,7 +97,8 @@ async def get_ticket(code, workspace: str | None = None, project: str | None = N
 
     Codes can repeat across projects: ?workspace= and ?project= say which one.
     Answers 200 with the issue, 404 if it is not in Orbit's export, or 409 if
-    more than one issue matches, with the possible workspace / project pairs.
+    more than one issue matches, with the possible choices (workspace, project
+    and title).
     """
     try:
         ticket = find_issue(EXPORT, code, workspace, project)
@@ -104,12 +110,20 @@ async def get_ticket(code, workspace: str | None = None, project: str | None = N
 
 
 @app.patch("/issues/{code}", status_code=status.HTTP_202_ACCEPTED)
-async def update_ticket(code: str, changes: IssueUpdate):
+async def update_ticket(
+    code: str,
+    changes: IssueUpdate,
+    workspace: str | None = None,
+    project: str | None = None,
+):
     """Ask Orbit to update an issue; only the fields you send change.
 
     Body: IssueUpdate (every field is optional).
+    Codes can repeat across projects: ?workspace= and ?project= say which
+    issue. The "workspace" and "project" of the body are where to move it.
     Answers 202 (Accepted: Orbit applies it later) with the order written,
-    404 if the code does not exist, or 422 if the body has no fields.
+    404 if no issue matches, 409 if more than one does, with the possible
+    choices, or 422 if the body has no fields.
     """
     # exclude_unset=True: keeps only the fields the client really sent.
     # Without it all of them would go, and the ones not sent would overwrite
@@ -119,20 +133,30 @@ async def update_ticket(code: str, changes: IssueUpdate):
     data = changes.model_dump(mode="json", exclude_unset=True)
     if not data:
         raise HTTPException(status_code=422, detail="No fields to change were sent")
-    order = update_issue(code, data, EXPORT, INBOX)
+    try:
+        order = update_issue(code, data, EXPORT, INBOX, workspace, project)
+    except AmbiguousCode as error:
+        raise _conflict(error)
     if order is None:
         raise HTTPException(status_code=404, detail="That ticket does not exist")
     return order
 
 
 @app.delete("/issues/{code}", status_code=status.HTTP_202_ACCEPTED)
-async def delete_ticket(code):
+async def delete_ticket(
+    code: str, workspace: str | None = None, project: str | None = None
+):
     """Ask Orbit to delete an issue.
 
+    Codes can repeat across projects: ?workspace= and ?project= say which one.
     Answers 202 (Accepted: Orbit deletes it later) with the order written,
-    or 404 if the code does not exist.
+    404 if no issue matches, or 409 if more than one does, with the possible
+    choices.
     """
-    deleted = delete_issue(code, EXPORT, INBOX)
+    try:
+        deleted = delete_issue(code, EXPORT, INBOX, workspace, project)
+    except AmbiguousCode as error:
+        raise _conflict(error)
     if deleted is None:
         raise HTTPException(status_code=404, detail="That ticket does not exist")
     return deleted

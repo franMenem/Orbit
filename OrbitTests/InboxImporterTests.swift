@@ -752,6 +752,68 @@ struct InboxImporterTests {
         #expect(try env.context.fetchCount(FetchDescriptor<Orbit.Comment>()) == 0)
     }
 
+    // MARK: - update / delete on a repeated code
+
+    @Test func updateNamingTheIssueChangesOnlyThatTwin() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let (mine, other) = try seedTwins(env)
+
+        try write(#"{"action": "update", "code": "\#(other.code)", "issue_workspace": " SECOND ", "issue_project": "web", "title": "Changed"}"#, in: env.inbox)
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.updated == 1 && summary.failed == 0)
+        #expect(other.title == "Changed")
+        #expect(mine.title == "T")
+    }
+
+    @Test func deleteNamingTheIssueRemovesOnlyThatTwin() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let (mine, other) = try seedTwins(env)
+
+        try write(#"{"action": "delete", "code": "\#(other.code)", "workspace": "Second", "project": "Web"}"#, in: env.inbox)
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.deleted == 1 && summary.failed == 0)
+        #expect(try issues(env.context).map(\.persistentModelID) == [mine.persistentModelID])
+    }
+
+    /// An order without the keys is what gets written while a code is still unique:
+    /// if a twin appears before it is applied, it must change nothing.
+    @Test func updateOrDeleteWithoutNamingATwinChangesNothing() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let (mine, other) = try seedTwins(env)
+
+        try write(#"{"action": "update", "code": "\#(mine.code)", "title": "Changed"}"#, named: "update.json", in: env.inbox)
+        try write(#"{"action": "delete", "code": "\#(mine.code)"}"#, named: "delete.json", in: env.inbox)
+        // In an update "workspace" / "project" are the destination, not which issue.
+        try write(#"{"action": "update", "code": "\#(mine.code)", "workspace": "Second", "project": "Web"}"#, named: "move.json", in: env.inbox)
+
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.failed == 3 && summary.updated == 0 && summary.deleted == 0)
+        #expect(files(in: env.importer.failedURL) == ["delete.json", "move.json", "update.json"])
+        #expect(try issues(env.context).count == 2)
+        #expect(mine.title == "T" && other.title == "T")
+        #expect(mine.project?.workspace?.name == "WS")
+    }
+
+    @Test func updateCanNameATwinAndMoveIt() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let (mine, other) = try seedTwins(env)
+        let target = try seedProject(env, name: "Target")
+
+        try write(#"{"action": "update", "code": "\#(other.code)", "issue_workspace": "Second", "issue_project": "Web", "workspace": "WS", "project": "Target"}"#, in: env.inbox)
+        let summary = env.importer.importPending(into: env.context)
+
+        #expect(summary.updated == 1 && summary.failed == 0)
+        #expect(other.project?.persistentModelID == target.persistentModelID)
+        #expect(mine.project?.name == "Web" && mine.project?.workspace?.name == "WS")
+    }
+
     @Test func importedCommentReachesTheExport() async throws {
         let env = try makeEnv()
         let exportDir = FileManager.default.temporaryDirectory

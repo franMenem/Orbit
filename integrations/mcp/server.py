@@ -83,7 +83,7 @@ def get_issue(
 
 
 def not_found(code: str, workspace: str | None, project: str | None) -> ToolError:
-    """The error of get_issue and add_comment when no issue matches."""
+    """The error of the tools that take a code when no issue matches."""
     where = "".join(
         f' in {kind} "{name.strip()}"'
         for kind, name in (("workspace", workspace), ("project", project))
@@ -126,52 +126,84 @@ def create_issue(issue: NewIssue) -> dict[str, Any]:
 
 
 @mcp.tool()
-def delete_issue(code: str) -> dict[str, Any]:
+def delete_issue(
+    code: str, workspace: str | None = None, project: str | None = None
+) -> dict[str, Any]:
     """Delete an Orbit issue.
 
     It is not deleted instantly: it leaves a request in Orbit's inbox, which
-    imports it a few seconds later and only then deletes the issue with that
-    code. It returns the request with its id (the id is NOT the code).
+    imports it a few seconds later and only then deletes the issue. It returns
+    the request with its id (the id is NOT the code).
 
     Use it when the user wants to delete an issue. Deleting cannot be
     undone: before calling it, confirm with the user by showing them the
-    code and the title of the issue. If you do not have the exact code,
-    look it up with list_issues; do not make it up.
+    code and the title of the issue, plus its workspace and project if the
+    code repeats. If you do not have the exact code, look it up with
+    list_issues; do not make it up.
 
-    If the code does not exist, it returns an error and deletes nothing.
+    Codes can repeat in different workspaces or projects: pass workspace (and
+    project) when you know them. If the tool says the code is ambiguous,
+    nothing was deleted: ask the user which issue they mean and call again
+    with its workspace (and project). If none of the choices is that issue,
+    tell them to delete it from Orbit.
 
-    It does not accept workspace or project. If get_issue says the code is
-    ambiguous, do not call this tool (Orbit rejects the order): tell the user
-    to delete the issue from Orbit.
+    When the code repeats, right after moving the issue or renaming its
+    project or workspace, wait until get_issue shows the change before calling
+    this: otherwise Orbit rejects the request and nothing is deleted.
+
+    It returns an error and deletes nothing if no issue matches or the code is
+    ambiguous.
 
     Delete-only: it does not create or update any issue.
 
     - code: the issue code, for example "ORB-7". Case-insensitive.
+    - workspace, project: optional, the issue's workspace and project.
+      Case-insensitive.
     """
-    if inbox.get_issue(inbox.EXPORT, code) is None:
-        raise ToolError(f"{code} does not exist. Use list_issues to see the codes")
-    return inbox.delete_issue(code, inbox.EXPORT, INBOX_DIR)
+    try:
+        order = inbox.delete_issue(code, inbox.EXPORT, INBOX_DIR, workspace, project)
+    except inbox.AmbiguousCode as error:
+        raise ToolError(str(error))
+    if order is None:
+        raise not_found(code, workspace, project)
+    return order
 
 
 @mcp.tool()
-def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
+def update_issue(
+    code: str,
+    changes: IssueUpdate,
+    workspace: str | None = None,
+    project: str | None = None,
+) -> dict[str, Any]:
     """Update an Orbit issue.
 
     It is not updated instantly: it leaves a request in Orbit's inbox, which
-    imports it a few seconds later and only then updates the issue with that
-    code. It returns the request with its id (the id is NOT the code).
+    imports it a few seconds later and only then updates the issue. It returns
+    the request with its id (the id is NOT the code).
 
     Use it when the user wants to change something in an issue. Before
     calling it, confirm with the user by showing them the code and the title
-    of the issue. If you do not have the exact code, look it up with
-    list_issues; do not make it up.
+    of the issue, plus its workspace and project if the code repeats. If you
+    do not have the exact code, look it up with list_issues; do not make it
+    up.
 
-    If the code does not exist, it returns an error and updates nothing.
-    If you send no changes, it returns an error.
+    Codes can repeat in different workspaces or projects: pass workspace (and
+    project) when you know them. If the tool says the code is ambiguous,
+    nothing was updated: ask the user which issue they mean and call again
+    with its workspace (and project). If none of the choices is that issue,
+    tell them to update it from Orbit.
 
-    It does not accept workspace or project. If get_issue says the code is
-    ambiguous, do not call this tool (Orbit rejects the order): tell the user
-    to update the issue from Orbit.
+    The workspace and project arguments say WHICH issue it is, where it is
+    now. The ones inside changes say where to move it. Do not mix them up.
+
+    When the code repeats, right after moving the issue or renaming its
+    project or workspace, wait until get_issue shows the change before
+    updating it again: otherwise Orbit rejects the request and nothing
+    changes.
+
+    It returns an error and updates nothing if no issue matches, the code is
+    ambiguous, or you send no changes.
 
     Update-only: it does not create or delete any issue.
 
@@ -183,9 +215,11 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
       (due_date: null). A null in any other field (except project and
       workspace, which count as "not sent") returns an error and updates
       nothing. The title cannot be empty or only spaces.
+    - workspace, project: optional, the issue's current workspace and project.
+      Case-insensitive.
 
-    To move the issue to another project, send project AND workspace
-    together (the same project name can exist in several workspaces); look
+    To move the issue to another project, send project AND workspace inside
+    changes (the same project name can exist in several workspaces); look
     them up with list_workspaces and list_projects. Sending only one of the
     two, or a project that does not exist in that workspace, returns an
     error and updates nothing.
@@ -193,9 +227,13 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
     # exclude_unset=True: only what the model really sent travels in the order;
     # an explicit due_date: null is kept (it means "clear the date").
     data = changes.model_dump(mode="json", exclude_unset=True)
-    if inbox.get_issue(inbox.EXPORT, code) is None:
-        raise ToolError(f"{code} does not exist. Use list_issues to see the codes")
-    # A null project/workspace is the same as not sending it.
+    # Which issue first: an ambiguous code is refused before anything else.
+    try:
+        if inbox.find_issue(inbox.EXPORT, code, workspace, project) is None:
+            raise not_found(code, workspace, project)
+    except inbox.AmbiguousCode as error:
+        raise ToolError(str(error))
+    # A null project/workspace in changes is the same as not sending it.
     for key in ("project", "workspace"):
         if key in data and data[key] is None:
             del data[key]
@@ -215,7 +253,16 @@ def update_issue(code: str, changes: IssueUpdate) -> dict[str, Any]:
             data["workspace"], data["project"]
         )
 
-    return inbox.update_issue(code, data, inbox.EXPORT, INBOX_DIR)
+    # Orbit may have rewritten the export since the check above.
+    try:
+        order = inbox.update_issue(
+            code, data, inbox.EXPORT, INBOX_DIR, workspace, project
+        )
+    except inbox.AmbiguousCode as error:
+        raise ToolError(str(error))
+    if order is None:
+        raise not_found(code, workspace, project)
+    return order
 
 
 @mcp.tool()
