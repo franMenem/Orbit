@@ -422,6 +422,42 @@ struct InboxImporterTests {
         #expect(labelNames(i).isEmpty)
     }
 
+    /// A label the issue already had must survive an update that lists it again.
+    /// The loss this guards against hit each such label about half the time, so
+    /// with 20 labels a regression cannot slip through by chance.
+    @Test func updateKeepsTheLabelsTheIssueAlreadyHad() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        try expectRelinkedLabelsToStay(env)
+    }
+
+    /// The same with an UndoManager, which the app sets on its main context.
+    @Test func updateKeepsLabelsWithAnUndoManager() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        env.context.undoManager = UndoManager()
+        try expectRelinkedLabelsToStay(env)
+    }
+
+    private func expectRelinkedLabelsToStay(_ env: Env) throws {
+        let project = try seedProject(env)
+        let i = try addIssue(env, project)
+        let names = (10..<30).map { "l\($0)" }
+        let list = names.map { "\"\($0)\"" }.joined(separator: ",")
+        let order = #"{"action": "update", "code": "ORB-1", "labels": [\#(list)]}"#
+
+        // The first order creates the labels; each later one lists them again.
+        for round in 0..<6 {
+            try writeAt(TimeInterval(round), order, in: env.inbox)
+            env.importer.importPending(into: env.context)
+            #expect(labelNames(i) == names)
+        }
+        // What was stored, not only what the importer's context holds.
+        let other = ModelContext(env.container)
+        let stored = try #require(try other.fetch(FetchDescriptor<Orbit.Issue>()).first)
+        #expect(labelNames(stored) == names)
+    }
+
     @Test func updateMovesProjectKeepingCode() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }

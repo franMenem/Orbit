@@ -298,6 +298,25 @@ struct StructureOrdersTests {
         #expect(i1.code == "ALP-1")
     }
 
+    /// Moving back links the very labels the issues had before the first move.
+    /// Twenty of them, because the loss this guards against was random per label.
+    @Test func movingAProjectAwayAndBackKeepsItsLabels() throws {
+        let env = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: env.inbox) }
+        let p = try addProject("Alpha", to: env.ws, env)
+        let names = (10..<30).map { "l\($0)" }
+        let i = try addIssue("one", to: p, labels: names, env)
+
+        for _ in 0..<5 {
+            for destination in ["Other", "WS"] {
+                #expect(try run(#"{"action":"update_project","project":"Alpha","move_to_workspace":"\#(destination)","id":"\#(UUID().uuidString)"}"#, env).updated == 1)
+            }
+            #expect(i.unwrappedLabels.map(\.name) == names)
+        }
+
+        #expect(i.unwrappedLabels.allSatisfy { $0.workspace?.persistentModelID == env.ws.persistentModelID })
+    }
+
     @Test func moveToSameWorkspaceChangesNothingElseAndFiresNoHook() throws {
         let env = try makeEnv()
         defer { try? FileManager.default.removeItem(at: env.inbox) }
