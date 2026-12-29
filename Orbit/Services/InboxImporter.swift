@@ -616,10 +616,10 @@ final class InboxImporter {
         }
     }
 
+    /// Clears only `Issue.labels`, the side that declares the inverse; SwiftData
+    /// updates `Label.issues` itself. Never remove through `Label.issues` first:
+    /// if the same label is then linked again, `save()` randomly drops the link.
     func unlinkAllLabels(of issue: Issue) {
-        for label in issue.labels ?? [] {
-            label.issues?.removeAll { $0.persistentModelID == issue.persistentModelID }
-        }
         issue.labels = []
     }
 
